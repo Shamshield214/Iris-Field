@@ -1,0 +1,746 @@
+import { fluxFlow, lorentzField, shearFlow, type Sample } from "@/field/flows"
+import {
+  backgroundMeta,
+  fieldMeta,
+  linkRadius,
+  type FieldId,
+  type Readout,
+  type Runtime,
+  DEFAULT_SETTINGS,
+} from "@/field/types"
+
+const CAP = 2200
+const HUES = 48
+const SPARKS = 72
+const MAX_EDDIES = 16
+const MAX_RINGS = 6
+
+type Eddy = { x: number; y: number; strength: number; R: number; age: number; ttl: number }
+type Ring = { x: number; y: number; age: number; ttl: number }
+type Spark = { x: number; y: number; vx: number; vy: number; life: number; hue: number }
+
+const EMPTY_READOUT: Readout = { speed: 0, circ: 0, scalar: 0, links: 0, n: 0 }
+
+export class FieldEngine {
+  private canvas: HTMLCanvasElement
+  private ctx: CanvasRenderingContext2D
+  private params: Runtime = { ...DEFAULT_SETTINGS, reduced: false }
+  private dpr = 1
+  private w = 1
+  private h = 1
+  private short = 1
+  private time = 0
+  private last = 0
+  private count = 0
+  private rgb = { r: 7, g: 8, b: 12 }
+  private light = false
+  private colorKey: boolean | null = null
+  private cores: string[] = []
+  private halos: string[] = []
+  private vignette: CanvasGradient | null = null
+  private segs: number[][] = Array.from({ length: HUES }, () => [])
+  private linkCo: number[] = []
+  private linkCounter: number[] = []
+  private buckets = new Map<number, number[]>()
+  private pool: number[][] = []
+  private used: number[][] = []
+  private sample: Sample = { x: 0, y: 0, scalar: 0 }
+  private kick = { x: 0, y: 0 }
+  private pointer = { x: 0, y: 0, vx: 0, vy: 0, inside: false, down: false, t: 0, stamp: 0 }
+  private eddies: Eddy[] = []
+  private rings: Ring[] = []
+  private sparks: Spark[] = Array.from({ length: SPARKS }, () => ({
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    life: 0,
+    hue: 28,
+  }))
+  private sparkCursor = 0
+  private seen = new Set<number>()
+  private x = new Float32Array(CAP)
+  private y = new Float32Array(CAP)
+  private vx = new Float32Array(CAP)
+  private vy = new Float32Array(CAP)
+  private mx = new Float32Array(CAP)
+  private my = new Float32Array(CAP)
+  private hue = new Float32Array(CAP)
+  private q = new Float32Array(CAP)
+  private speedSum = 0
+  private circSum = 0
+  private scalarSum = 0
+  private linkCount = 0
+  readout: Readout = { ...EMPTY_READOUT }
+
+  constructor(canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d", { alpha: false })
+    if (!ctx) throw new Error("Canvas 2D is not available")
+    this.canvas = canvas
+    this.ctx = ctx
+    this.applyBackground()
+    this.resize()
+    this.setCount(this.params.count)
+  }
+
+  setParams(next: Runtime) {
+    const prev = this.params.background
+    const prevCount = this.params.count
+    this.params = { ...next }
+    if (next.background !== prev) {
+      this.applyBackground()
+      this.vignette = null
+      this.colorKey = null
+    }
+    if (next.count !== prevCount) this.setCount(next.count)
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect()
+    const w = Math.max(1, rect.width)
+    const h = Math.max(1, rect.height)
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const oldW = this.w
+    const oldH = this.h
+    this.w = w
+    this.h = h
+    this.short = Math.max(1, Math.min(w, h))
+    this.dpr = dpr
+    this.canvas.width = Math.round(w * dpr)
+    this.canvas.height = Math.round(h * dpr)
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    if (oldW > 2 && oldH > 2 && this.count > 0) {
+      const sx = w / oldW
+      const sy = h / oldH
+      for (let i = 0; i < this.count; i++) {
+        this.x[i] *= sx
+        this.y[i] *= sy
+      }
+    }
+    this.vignette = null
+    this.paintClear(1)
+  }
+
+  pointerMove(x: number, y: number, down: boolean, now: number) {
+    const p = this.pointer
+    const dt = p.t > 0 ? Math.max(0.008, (now - p.t) / 1000) : 0.016
+    if (p.t > 0) {
+      let vx = (x - p.x) / dt
+      let vy = (y - p.y) / dt
+      const m = Math.hypot(vx, vy)
+      const cap = this.short * 5
+      if (m > cap) {
+        vx *= cap / m
+        vy *= cap / m
+      }
+      p.vx = vx
+      p.vy = vy
+    }
+    const moved = Math.hypot(x - p.x, y - p.y)
+    const wasDown = p.down
+    p.x = x
+    p.y = y
+    p.inside = true
+    p.down = down
+    p.t = now
+    if (down && (!wasDown || moved > 26)) {
+      this.stampEddy(x, y)
+      this.stampRing(x, y)
+      if (!wasDown || Math.hypot(p.vx, p.vy) > 280) this.emitSparks(x, y, 6)
+    }
+  }
+
+  pointerUp(kind: string) {
+    this.pointer.down = false
+    if (kind === "touch") this.pointer.inside = false
+  }
+
+  pointerLeave() {
+    this.pointer.inside = false
+    this.pointer.down = false
+  }
+
+  clearTrails() {
+    this.paintClear(1)
+  }
+
+  reset() {
+    this.time = 0
+    this.eddies.length = 0
+    this.rings.length = 0
+    for (const s of this.sparks) s.life = 0
+    for (let i = 0; i < this.count; i++) this.spawn(i)
+    this.paintClear(1)
+  }
+
+  frame(now: number): Readout {
+    if (this.w < 2 || this.h < 2) return this.readout
+    const dt = this.last === 0 ? 0.016 : Math.min(0.033, (now - this.last) / 1000)
+    this.last = now
+    this.time += this.params.reduced ? dt * 0.35 : dt
+    this.decayPointer(dt)
+    this.decayEddies(dt)
+    this.integrate(dt)
+    this.buildLinks()
+    this.draw(dt)
+    this.readout = {
+      n: this.count,
+      speed: this.count ? this.speedSum / this.count / this.short : 0,
+      circ: this.count ? this.circSum / (this.count * this.short * this.short * 0.08) : 0,
+      scalar: this.count ? this.scalarSum / this.count : 0,
+      links: this.linkCount,
+    }
+    return this.readout
+  }
+
+  screenshot(): Promise<Blob> {
+    const out = document.createElement("canvas")
+    out.width = this.canvas.width
+    out.height = this.canvas.height
+    const o = out.getContext("2d")
+    if (!o) return Promise.reject(new Error("Could not copy the field"))
+    o.drawImage(this.canvas, 0, 0)
+    const dpr = this.dpr
+    const bar = Math.round(44 * dpr)
+    o.fillStyle = "rgba(7, 8, 12, 0.58)"
+    o.fillRect(0, out.height - bar, out.width, bar)
+    o.fillStyle = "#ebe2d4"
+    o.font = `500 ${Math.round(12 * dpr)}px ui-monospace, monospace`
+    o.textBaseline = "middle"
+    const meta = fieldMeta(this.params.field)
+    o.fillText(
+      `IRIS FIELD   ${meta.label}   ${meta.eq}   illustrative`,
+      Math.round(16 * dpr),
+      out.height - bar / 2,
+    )
+    return new Promise((resolve, reject) => {
+      out.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Empty image"))), "image/png")
+    })
+  }
+
+  private applyBackground() {
+    const bg = backgroundMeta(this.params.background)
+    this.light = bg.light
+    const n = parseInt(bg.hex.slice(1), 16)
+    this.rgb = { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
+  }
+
+  private speedPx() {
+    return this.short * 0.2 * this.params.force
+  }
+
+  private setCount(n: number) {
+    const next = Math.max(0, Math.min(CAP, Math.round(n)))
+    if (this.w > 2) {
+      for (let i = this.count; i < next; i++) this.spawn(i)
+    }
+    this.count = next
+  }
+
+  private sampleInto(px: number, py: number, field: FieldId) {
+    const u = px / this.short
+    const v = py / this.short
+    const t = this.time
+    if (field === "lorentz") lorentzField(u, v, t, this.sample)
+    else if (field === "shear") shearFlow(u, v, t, this.sample)
+    else fluxFlow(u, v, t, this.sample)
+  }
+
+  private spawn(i: number) {
+    this.x[i] = Math.random() * this.w
+    this.y[i] = Math.random() * this.h
+    this.q[i] = Math.random() < 0.72 ? 1 : -1
+    this.sampleInto(this.x[i], this.y[i], this.params.field)
+    const scale = this.speedPx()
+    if (this.params.field === "lorentz") {
+      const sp = scale * 0.28 * (0.35 + Math.random())
+      const a = Math.random() * Math.PI * 2
+      this.vx[i] = Math.cos(a) * sp
+      this.vy[i] = Math.sin(a) * sp
+    } else {
+      this.vx[i] = this.sample.x * scale
+      this.vy[i] = this.sample.y * scale
+    }
+    this.mx[i] = this.vx[i]
+    this.my[i] = this.vy[i]
+    this.hue[i] = Math.random() * 360
+  }
+
+  private kickInto(px: number, py: number) {
+    let kx = 0
+    let ky = 0
+    const p = this.pointer
+    if (p.inside) {
+      const dx = px - p.x
+      const dy = py - p.y
+      const R = this.short * 0.18
+      const wgt = Math.exp(-(dx * dx + dy * dy) / (R * R))
+      if (this.params.pointer === "stir") {
+        const om = this.params.force * 9.2 * wgt
+        kx += -dy * om
+        ky += dx * om
+      } else {
+        const r = Math.hypot(dx, dy) + 14
+        const s =
+          (this.params.pointer === "pull" ? -1 : 1) * this.params.force * this.short * 1.05 * wgt
+        kx += (dx / r) * s
+        ky += (dy / r) * s
+      }
+      kx += p.vx * 0.62 * wgt
+      ky += p.vy * 0.62 * wgt
+    }
+    for (let i = 0; i < this.eddies.length; i++) {
+      const e = this.eddies[i]
+      const life = 1 - e.age / e.ttl
+      if (life <= 0) continue
+      const dx = px - e.x
+      const dy = py - e.y
+      const wgt = Math.exp(-(dx * dx + dy * dy) / (e.R * e.R)) * life
+      const om = e.strength * wgt
+      kx += -dy * om
+      ky += dx * om
+    }
+    this.kick.x = kx
+    this.kick.y = ky
+  }
+
+  private integrate(dt: number) {
+    const field = this.params.field
+    const scale = this.speedPx()
+    const maxV = this.short * 0.95
+    const cx = this.w * 0.5
+    const cy = this.h * 0.5
+    let speedSum = 0
+    let circSum = 0
+    let scalarSum = 0
+    const drift = this.params.reduced ? 0 : this.params.shift * this.params.shift * 28
+    const offset = this.params.shift * 170
+    const hueK = 1 - Math.exp(-dt * 5.5)
+
+    for (let i = 0; i < this.count; i++) {
+      this.sampleInto(this.x[i], this.y[i], field)
+      this.kickInto(this.x[i], this.y[i])
+      const sx = this.sample.x
+      const sy = this.sample.y
+      const scalar = this.sample.scalar
+      scalarSum += Math.abs(scalar)
+
+      if (field === "lorentz") {
+        const Ex = sx * scale * 2.4
+        const Ey = sy * scale * 2.4
+        const omega = this.q[i] * scalar * (2.2 + 5.8 * this.params.force)
+        let sub = 1
+        const mag = Math.abs(omega) * dt
+        if (mag > 0.4) sub = Math.ceil(mag / 0.4)
+        const h = dt / sub
+        let vx = this.vx[i]
+        let vy = this.vy[i]
+        for (let s = 0; s < sub; s++) {
+          vx += Ex * h * 0.5
+          vy += Ey * h * 0.5
+          const th = -omega * h
+          const c = Math.cos(th)
+          const sn = Math.sin(th)
+          const nvx = c * vx - sn * vy
+          const nvy = sn * vx + c * vy
+          vx = nvx + Ex * h * 0.5
+          vy = nvy + Ey * h * 0.5
+        }
+        const kmag = Math.hypot(this.kick.x, this.kick.y)
+        if (kmag > 4) {
+          const mask = Math.min(1, kmag / (scale * 0.55 + 1))
+          const grab = (1 - Math.exp(-7 * dt)) * mask
+          vx += (this.kick.x - vx) * grab
+          vy += (this.kick.y - vy) * grab
+        }
+        this.vx[i] = vx
+        this.vy[i] = vy
+      } else if (field === "memory") {
+        const tau = 0.62
+        const gamma = 1.45
+        const damp = Math.exp(-dt / tau)
+        const mx = damp * this.mx[i] + (1 - damp) * this.vx[i]
+        const my = damp * this.my[i] + (1 - damp) * this.vy[i]
+        this.mx[i] = mx
+        this.my[i] = my
+        const targetX = sx * scale + this.kick.x
+        const targetY = sy * scale + this.kick.y
+        this.vx[i] += (1.65 * (targetX - this.vx[i]) - (gamma / tau) * mx) * dt
+        this.vy[i] += (1.65 * (targetY - this.vy[i]) - (gamma / tau) * my) * dt
+      } else {
+        const rate = field === "shear" ? 2.5 : 3.3
+        const a = 1 - Math.exp(-rate * dt)
+        this.vx[i] += (sx * scale + this.kick.x - this.vx[i]) * a
+        this.vy[i] += (sy * scale + this.kick.y - this.vy[i]) * a
+      }
+
+      let vx = this.vx[i]
+      let vy = this.vy[i]
+      const sp = Math.hypot(vx, vy)
+      if (sp > maxV) {
+        const s = maxV / sp
+        vx *= s
+        vy *= s
+        this.vx[i] = vx
+        this.vy[i] = vy
+      }
+      let x = this.x[i] + vx * dt
+      let y = this.y[i] + vy * dt
+      const W = this.w
+      const H = this.h
+      if (x < 0) x += W
+      else if (x >= W) x -= W
+      if (y < 0) y += H
+      else if (y >= H) y -= H
+      this.x[i] = x
+      this.y[i] = y
+
+      speedSum += sp
+      circSum += (x - cx) * vy - (y - cy) * vx
+
+      const speedN = Math.min(1, sp / (scale * 1.35 + 1))
+      const base =
+        field === "lorentz" ? (this.q[i] > 0 ? 200 : 18) : scalar >= 0 ? 168 : 24
+      const target = base + scalar * 28 + speedN * 40 + offset + this.time * drift
+      let d = (target - this.hue[i]) % 360
+      if (d > 180) d -= 360
+      if (d < -180) d += 360
+      this.hue[i] = (this.hue[i] + d * hueK + 360) % 360
+    }
+
+    this.speedSum = speedSum
+    this.circSum = circSum
+    this.scalarSum = scalarSum
+  }
+
+  private buildLinks() {
+    this.linkCount = 0
+    this.linkCo.length = 0
+    this.linkCounter.length = 0
+    const radius = linkRadius(this.params.link)
+    if (radius <= 0 || this.count < 2) return
+    for (const arr of this.used) {
+      arr.length = 0
+      this.pool.push(arr)
+    }
+    this.used.length = 0
+    this.buckets.clear()
+
+    const cell = radius
+    const cols = Math.max(1, Math.ceil(this.w / cell))
+    const rows = Math.max(1, Math.ceil(this.h / cell))
+    const keyOf = (ix: number, iy: number) => iy * (cols + 2) + ix
+    const add = (key: number, i: number) => {
+      let arr = this.buckets.get(key)
+      if (!arr) {
+        arr = this.pool.pop() ?? []
+        this.buckets.set(key, arr)
+        this.used.push(arr)
+      }
+      arr.push(i)
+    }
+
+    for (let i = 0; i < this.count; i++) {
+      const ix = Math.floor(this.x[i] / cell)
+      const iy = Math.floor(this.y[i] / cell)
+      add(keyOf(ix, iy), i)
+    }
+
+    const r2 = radius * radius
+    const W = this.w
+    const H = this.h
+    const seen = this.seen
+    seen.clear()
+    let links = 0
+    for (let i = 0; i < this.count; i++) {
+      const ix = Math.floor(this.x[i] / cell)
+      const iy = Math.floor(this.y[i] / cell)
+      const vxi = this.vx[i]
+      const vyi = this.vy[i]
+      let best = -1
+      let bestScore = 0.05
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = (ix + ox + cols) % cols
+          const ny = (iy + oy + rows) % rows
+          const arr = this.buckets.get(keyOf(nx, ny))
+          if (!arr) continue
+          for (let k = 0; k < arr.length; k++) {
+            const j = arr[k]
+            if (j === i) continue
+            let dx = this.x[j] - this.x[i]
+            let dy = this.y[j] - this.y[i]
+            if (dx > W * 0.5) dx -= W
+            else if (dx < -W * 0.5) dx += W
+            if (dy > H * 0.5) dy -= H
+            else if (dy < -H * 0.5) dy += H
+            const d2 = dx * dx + dy * dy
+            if (d2 > r2 || d2 < 25) continue
+            const d = Math.sqrt(d2)
+            const cross = dx * (vyi + this.vy[j]) - dy * (vxi + this.vx[j])
+            const vmag = Math.hypot(vxi, vyi) + Math.hypot(this.vx[j], this.vy[j]) + 8
+            const score = Math.abs(cross) / (d * vmag)
+            if (score > bestScore) {
+              best = j
+              bestScore = score
+            }
+          }
+        }
+      }
+      if (best < 0) continue
+      const a = i < best ? i : best
+      const b = i < best ? best : i
+      const key = a * CAP + b
+      if (seen.has(key)) continue
+      seen.add(key)
+      this.pushLink(i, best, W, H)
+      links++
+    }
+    this.linkCount = links
+  }
+
+  private pushLink(i: number, j: number, W: number, H: number) {
+    let dx = this.x[j] - this.x[i]
+    let dy = this.y[j] - this.y[i]
+    if (dx > W * 0.5) dx -= W
+    else if (dx < -W * 0.5) dx += W
+    if (dy > H * 0.5) dy -= H
+    else if (dy < -H * 0.5) dy += H
+    const cross = dx * (this.vy[i] + this.vy[j]) - dy * (this.vx[i] + this.vx[j])
+    const bag = cross >= 0 ? this.linkCo : this.linkCounter
+    bag.push(this.x[i], this.y[i], this.x[i] + dx, this.y[i] + dy)
+  }
+
+  private draw(dt: number) {
+    const ctx = this.ctx
+    const fade = this.fadeAlpha()
+    ctx.globalCompositeOperation = "source-over"
+    ctx.fillStyle = `rgba(${this.rgb.r},${this.rgb.g},${this.rgb.b},${fade})`
+    ctx.fillRect(0, 0, this.w, this.h)
+    this.drawVignette()
+    this.drawLinks()
+    this.drawParticles()
+    this.drawSparks(dt)
+    this.drawRings(dt)
+    this.drawPointer()
+    ctx.globalCompositeOperation = "source-over"
+  }
+
+  private fadeAlpha() {
+    const t = this.params.trail
+    const fade = Math.exp(Math.log(0.2) * (1 - t) + Math.log(0.014) * t)
+    return this.params.reduced ? Math.max(fade, 0.09) : fade
+  }
+
+  private drawVignette() {
+    const ctx = this.ctx
+    if (!this.vignette) {
+      const { r, g, b } = this.rgb
+      const gdt = ctx.createRadialGradient(
+        this.w * 0.5,
+        this.h * 0.5,
+        this.short * 0.28,
+        this.w * 0.5,
+        this.h * 0.5,
+        Math.max(this.w, this.h) * 0.72,
+      )
+      gdt.addColorStop(0, `rgba(${r},${g},${b},0)`)
+      gdt.addColorStop(1, `rgba(${r},${g},${b},0.28)`)
+      this.vignette = gdt
+    }
+    ctx.fillStyle = this.vignette
+    ctx.fillRect(0, 0, this.w, this.h)
+  }
+
+  private drawLinks() {
+    const ctx = this.ctx
+    ctx.lineWidth = 1
+    ctx.lineCap = "round"
+    const co = this.light ? "rgba(122, 58, 18, 0.55)" : "rgba(232, 164, 96, 0.42)"
+    const counter = this.light ? "rgba(12, 92, 84, 0.55)" : "rgba(86, 214, 190, 0.4)"
+    this.strokeBag(this.linkCo, co)
+    this.strokeBag(this.linkCounter, counter)
+  }
+
+  private strokeBag(bag: number[], color: string) {
+    if (bag.length < 4) return
+    const ctx = this.ctx
+    ctx.beginPath()
+    for (let i = 0; i < bag.length; i += 4) {
+      ctx.moveTo(bag[i], bag[i + 1])
+      ctx.lineTo(bag[i + 2], bag[i + 3])
+    }
+    ctx.strokeStyle = color
+    ctx.stroke()
+  }
+
+  private ensureColors() {
+    if (this.colorKey === this.light) return
+    this.colorKey = this.light
+    const coreL = this.light ? 32 : 66
+    const haloL = this.light ? 38 : 70
+    const haloA = this.light ? 0.14 : 0.16
+    for (let i = 0; i < HUES; i++) {
+      const hue = (i + 0.5) * (360 / HUES)
+      this.cores[i] = `hsla(${hue}, 82%, ${coreL}%, 0.95)`
+      this.halos[i] = `hsla(${hue}, 90%, ${haloL}%, ${haloA})`
+    }
+  }
+
+  private drawParticles() {
+    this.ensureColors()
+    for (let i = 0; i < HUES; i++) this.segs[i].length = 0
+    for (let i = 0; i < this.count; i++) {
+      const bucket = Math.floor(this.hue[i] / (360 / HUES)) % HUES
+      const seg = this.segs[bucket]
+      const vx = this.vx[i]
+      const vy = this.vy[i]
+      let x2 = this.x[i] - vx * 0.02
+      let y2 = this.y[i] - vy * 0.02
+      const dx = x2 - this.x[i]
+      const dy = y2 - this.y[i]
+      const mag = Math.hypot(dx, dy)
+      if (mag > 16) {
+        x2 = this.x[i] + (dx / mag) * 16
+        y2 = this.y[i] + (dy / mag) * 16
+      }
+      seg.push(this.x[i], this.y[i], x2, y2)
+    }
+    const ctx = this.ctx
+    ctx.lineCap = "round"
+    ctx.globalCompositeOperation = this.light ? "source-over" : "lighter"
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.lineWidth = pass === 0 ? 2.6 : 1.35
+      for (let b = 0; b < HUES; b++) {
+        const seg = this.segs[b]
+        if (seg.length < 4) continue
+        ctx.beginPath()
+        for (let i = 0; i < seg.length; i += 4) {
+          ctx.moveTo(seg[i], seg[i + 1])
+          ctx.lineTo(seg[i + 2], seg[i + 3])
+        }
+        ctx.strokeStyle = pass === 0 ? this.halos[b] : this.cores[b]
+        ctx.stroke()
+      }
+    }
+    ctx.globalCompositeOperation = "source-over"
+  }
+
+  private drawSparks(dt: number) {
+    const ctx = this.ctx
+    ctx.lineCap = "round"
+    ctx.lineWidth = 1.25
+    ctx.globalCompositeOperation = this.light ? "source-over" : "lighter"
+    for (let i = 0; i < SPARKS; i++) {
+      const s = this.sparks[i]
+      if (s.life <= 0) continue
+      s.life -= dt
+      s.x += s.vx * dt
+      s.y += s.vy * dt
+      s.vx *= Math.exp(-3 * dt)
+      s.vy *= Math.exp(-3 * dt)
+      if (s.life <= 0) continue
+      ctx.strokeStyle = this.light
+        ? `hsla(${s.hue}, 70%, 28%, ${Math.max(0, s.life)})`
+        : `hsla(${s.hue}, 90%, 68%, ${Math.min(1, Math.max(0, s.life))})`
+      ctx.beginPath()
+      ctx.moveTo(s.x, s.y)
+      ctx.lineTo(s.x - s.vx * 0.03, s.y - s.vy * 0.03)
+      ctx.stroke()
+    }
+    ctx.globalCompositeOperation = "source-over"
+  }
+
+  private drawRings(dt: number) {
+    const ctx = this.ctx
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const ring = this.rings[i]
+      ring.age += dt
+      const u = ring.age / ring.ttl
+      if (u >= 1) {
+        this.rings.splice(i, 1)
+        continue
+      }
+      const rad = 10 + u * this.short * 0.16
+      ctx.beginPath()
+      ctx.arc(ring.x, ring.y, rad, 0, Math.PI * 2)
+      ctx.strokeStyle = this.light
+        ? `rgba(122, 58, 18, ${0.45 * (1 - u)})`
+        : `rgba(224, 163, 106, ${0.55 * (1 - u)})`
+      ctx.lineWidth = 1.25
+      ctx.stroke()
+    }
+  }
+
+  private drawPointer() {
+    const p = this.pointer
+    if (!p.inside) return
+    const ctx = this.ctx
+    const R = this.short * 0.18
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, R, 0, Math.PI * 2)
+    ctx.strokeStyle = this.light ? "rgba(122, 58, 18, 0.45)" : "rgba(224, 163, 106, 0.55)"
+    ctx.lineWidth = 1
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2)
+    ctx.fillStyle = this.light ? "rgba(122, 58, 18, 0.9)" : "rgba(235, 226, 212, 0.95)"
+    ctx.fill()
+  }
+
+  private paintClear(alpha: number) {
+    const ctx = this.ctx
+    ctx.globalCompositeOperation = "source-over"
+    ctx.fillStyle = `rgba(${this.rgb.r},${this.rgb.g},${this.rgb.b},${alpha})`
+    ctx.fillRect(0, 0, this.w, this.h)
+  }
+
+  private decayPointer(dt: number) {
+    if (performance.now() - this.pointer.t > 48) {
+      const d = Math.exp(-8 * dt)
+      this.pointer.vx *= d
+      this.pointer.vy *= d
+    }
+  }
+
+  private decayEddies(dt: number) {
+    for (let i = this.eddies.length - 1; i >= 0; i--) {
+      this.eddies[i].age += dt
+      if (this.eddies[i].age >= this.eddies[i].ttl) this.eddies.splice(i, 1)
+    }
+  }
+
+  private stampEddy(x: number, y: number) {
+    if (this.eddies.length >= MAX_EDDIES) this.eddies.shift()
+    this.eddies.push({
+      x,
+      y,
+      strength: 3.2 + this.params.force * 4.4,
+      R: this.short * 0.11,
+      age: 0,
+      ttl: 7.5,
+    })
+  }
+
+  private stampRing(x: number, y: number) {
+    if (this.params.reduced) return
+    if (this.rings.length >= MAX_RINGS) this.rings.shift()
+    this.rings.push({ x, y, age: 0, ttl: 0.55 })
+  }
+
+  private emitSparks(x: number, y: number, n: number) {
+    if (this.params.reduced) return
+    for (let k = 0; k < n; k++) {
+      const s = this.sparks[this.sparkCursor]
+      this.sparkCursor = (this.sparkCursor + 1) % SPARKS
+      const a = Math.random() * Math.PI * 2
+      const sp = 80 + Math.random() * 220 * this.params.force
+      s.x = x
+      s.y = y
+      s.vx = Math.cos(a) * sp
+      s.vy = Math.sin(a) * sp
+      s.life = 0.28 + Math.random() * 0.22
+      s.hue = this.params.pointer === "push" ? 18 : 32
+    }
+  }
+}

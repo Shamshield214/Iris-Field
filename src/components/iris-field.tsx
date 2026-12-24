@@ -1,0 +1,359 @@
+import { useEffect, useRef, useState, type PointerEvent } from "react"
+import { Download, Eraser, RotateCcw } from "lucide-react"
+import { FieldEngine } from "@/field/engine"
+import {
+  BACKGROUNDS,
+  DEFAULT_SETTINGS,
+  FIELDS,
+  POINTERS,
+  STORAGE_KEY,
+  backgroundMeta,
+  fieldMeta,
+  linkRadius,
+  parseSettings,
+  type BackgroundId,
+  type FieldId,
+  type PointerMode,
+  type Readout,
+  type Settings,
+} from "@/field/types"
+
+const EMPTY: Readout = { speed: 0, circ: 0, scalar: 0, links: 0, n: DEFAULT_SETTINGS.count }
+
+function signed(n: number) {
+  const v = n.toFixed(2)
+  return n > 0 ? `+${v}` : v
+}
+
+export function IrisField() {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const simRef = useRef<FieldEngine | null>(null)
+  const reducedRef = useRef(false)
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [hydrated, setHydrated] = useState(false)
+  const [reduced, setReduced] = useState(false)
+  const [readout, setReadout] = useState<Readout>(EMPTY)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+
+  function push(next: Settings) {
+    settingsRef.current = next
+    simRef.current?.setParams({ ...next, reduced: reducedRef.current })
+    setSettings(next)
+  }
+
+  function patch(partial: Partial<Settings>) {
+    push({ ...settingsRef.current, ...partial })
+  }
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if (raw) push(parseSettings(JSON.parse(raw)))
+    } catch {
+      /* keep defaults */
+    }
+    setHydrated(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!hydrated) return
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+  }, [settings, hydrated])
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const apply = () => {
+      reducedRef.current = mq.matches
+      setReduced(mq.matches)
+      simRef.current?.setParams({ ...settingsRef.current, reduced: mq.matches })
+    }
+    apply()
+    mq.addEventListener("change", apply)
+    return () => mq.removeEventListener("change", apply)
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const sim = new FieldEngine(canvas)
+    simRef.current = sim
+    sim.setParams({ ...settingsRef.current, reduced: reducedRef.current })
+    let frame = 0
+    let stamp = 0
+    const loop = (now: number) => {
+      const next = sim.frame(now)
+      if (now - stamp > 180) {
+        stamp = now
+        setReadout(next)
+      }
+      frame = requestAnimationFrame(loop)
+    }
+    frame = requestAnimationFrame(loop)
+    const stage = canvas.parentElement
+    const ro = new ResizeObserver(() => sim.resize())
+    if (stage) ro.observe(stage)
+    return () => {
+      cancelAnimationFrame(frame)
+      ro.disconnect()
+      simRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      const key = event.key.toLowerCase()
+      if (key === "c") simRef.current?.clearTrails()
+      if (key === "r") simRef.current?.reset()
+      if (key === "1") patch({ field: "flux" })
+      if (key === "2") patch({ field: "lorentz" })
+      if (key === "3") patch({ field: "shear" })
+      if (key === "4") patch({ field: "memory" })
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  function rel(event: PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  async function saveImage() {
+    const blob = await simRef.current?.screenshot()
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `iris-field-${settingsRef.current.field}.png`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const meta = fieldMeta(settings.field)
+  const bg = backgroundMeta(settings.background)
+  const light = bg.light
+
+  return (
+    <main className="iris-app" data-theme={light ? "light" : "dark"} data-reduced={reduced ? "true" : "false"}>
+      <canvas
+        ref={canvasRef}
+        className="iris-canvas"
+        aria-label="Interactive particle field. Drag to apply force. Particles follow the selected equation, and lines show linkage."
+        onPointerDown={(event) => {
+          const p = rel(event)
+          simRef.current?.pointerMove(p.x, p.y, true, performance.now())
+        }}
+        onPointerMove={(event) => {
+          const p = rel(event)
+          simRef.current?.pointerMove(p.x, p.y, event.buttons > 0, performance.now())
+        }}
+        onPointerUp={(event) => simRef.current?.pointerUp(event.pointerType)}
+        onPointerCancel={(event) => simRef.current?.pointerUp(event.pointerType)}
+        onPointerLeave={() => simRef.current?.pointerLeave()}
+      />
+
+      <div className="iris-column">
+        <header className="iris-brand">
+          <p className="kicker">Project Michael</p>
+          <h1 className="wordmark">Iris Field</h1>
+          <p className="equation">{meta.eq}</p>
+          <dl className="iris-stats">
+            <div>
+              <dt>N</dt>
+              <dd>{readout.n.toLocaleString("en-US")}</dd>
+            </div>
+            <div>
+              <dt>Speed</dt>
+              <dd>{readout.speed.toFixed(2)}</dd>
+            </div>
+            <div>
+              <dt>Circ</dt>
+              <dd>{signed(readout.circ)}</dd>
+            </div>
+            <div>
+              <dt>{meta.scalar}</dt>
+              <dd>{readout.scalar.toFixed(2)}</dd>
+            </div>
+            <div>
+              <dt>Links</dt>
+              <dd>{readout.links.toLocaleString("en-US")}</dd>
+            </div>
+          </dl>
+        </header>
+
+        <aside className="iris-dock" aria-label="Field controls">
+        <div className="dock-scroll">
+          <p className="dock-label">Field</p>
+          <div className="choice-grid" role="radiogroup" aria-label="Established field">
+            {FIELDS.map((field) => (
+              <button
+                key={field.id}
+                type="button"
+                role="radio"
+                aria-checked={settings.field === field.id}
+                data-active={settings.field === field.id}
+                className="choice"
+                onClick={() => patch({ field: field.id as FieldId })}
+              >
+                {field.label}
+              </button>
+            ))}
+          </div>
+          <p className="blurb">{meta.blurb}</p>
+
+          <Slider
+            label="Particles"
+            min={80}
+            max={2200}
+            step={20}
+            value={settings.count}
+            display={settings.count.toLocaleString("en-US")}
+            onChange={(count) => patch({ count })}
+          />
+          <Slider
+            label="Force"
+            min={0.15}
+            max={2.4}
+            step={0.01}
+            value={settings.force}
+            display={`${settings.force.toFixed(2)}×`}
+            onChange={(force) => patch({ force })}
+          />
+          <Slider
+            label="Trails"
+            min={0}
+            max={1}
+            step={0.01}
+            value={settings.trail}
+            display={settings.trail < 0.04 ? "off" : `${Math.round(settings.trail * 100)}`}
+            onChange={(trail) => patch({ trail })}
+          />
+          <Slider
+            label="Color shift"
+            min={0}
+            max={1}
+            step={0.01}
+            value={settings.shift}
+            display={settings.shift < 0.02 ? "still" : `${Math.round(settings.shift * 100)}`}
+            onChange={(shift) => patch({ shift })}
+          />
+          <Slider
+            label="Links"
+            min={0}
+            max={1}
+            step={0.01}
+            value={settings.link}
+            display={settings.link <= 0.015 ? "off" : `${Math.round(linkRadius(settings.link))} px`}
+            onChange={(link) => patch({ link })}
+          />
+
+          <p className="dock-label">Pointer</p>
+          <div className="choice-row" role="radiogroup" aria-label="Pointer force">
+            {POINTERS.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                role="radio"
+                aria-checked={settings.pointer === mode.id}
+                data-active={settings.pointer === mode.id}
+                className="choice"
+                onClick={() => patch({ pointer: mode.id as PointerMode })}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          <p className="dock-label">Background</p>
+          <div className="swatches" role="radiogroup" aria-label="Background color">
+            {BACKGROUNDS.map((swatch) => (
+              <button
+                key={swatch.id}
+                type="button"
+                role="radio"
+                aria-checked={settings.background === swatch.id}
+                aria-label={swatch.label}
+                title={swatch.label}
+                data-active={settings.background === swatch.id}
+                className="swatch"
+                style={{ backgroundColor: swatch.hex }}
+                onClick={() => patch({ background: swatch.id as BackgroundId })}
+              />
+            ))}
+          </div>
+
+          <p className="legend">
+            <i className="swatch-key co" aria-hidden />
+            co-rotating
+            <i className="swatch-key counter" aria-hidden />
+            counter
+          </p>
+          <p className="footnote">
+            Lines take the sign of Δr × v — linkage, not a measured helicity. Illustration, not a certified run.
+          </p>
+        </div>
+
+        <div className="dock-actions">
+          <button type="button" className="action" onClick={() => simRef.current?.clearTrails()}>
+            <Eraser aria-hidden />
+            Clear
+          </button>
+          <button type="button" className="action" onClick={() => simRef.current?.reset()}>
+            <RotateCcw aria-hidden />
+            Reset
+          </button>
+          <button
+            type="button"
+            className="action primary"
+            onClick={() => {
+              void saveImage()
+            }}
+          >
+            <Download aria-hidden />
+            Screenshot
+          </button>
+        </div>
+      </aside>
+      </div>
+    </main>
+  )
+}
+
+function Slider({
+  label,
+  min,
+  max,
+  step,
+  value,
+  display,
+  onChange,
+}: {
+  label: string
+  min: number
+  max: number
+  step: number
+  value: number
+  display: string
+  onChange: (value: number) => void
+}) {
+  return (
+    <label className="slider">
+      <span className="slider-name">{label}</span>
+      <span className="slider-value">{display}</span>
+      <input
+        className="iris-range"
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-valuetext={display}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  )
+}
