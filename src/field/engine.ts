@@ -1,3 +1,4 @@
+import { lorentzPush, memoryStep } from "@/field/dynamics"
 import { fluxFlow, lorentzField, shearFlow, type Sample } from "@/field/flows"
 import {
   backgroundMeta,
@@ -31,6 +32,8 @@ export class FieldEngine {
   private short = 1
   private time = 0
   private last = 0
+  private paused = false
+  private once = false
   private count = 0
   private rgb = { r: 7, g: 8, b: 12 }
   private light = false
@@ -173,8 +176,22 @@ export class FieldEngine {
     this.paintClear(1)
   }
 
+  setPaused(paused: boolean) {
+    this.paused = paused
+    if (paused) this.last = 0
+  }
+
+  step() {
+    this.once = true
+  }
+
   frame(now: number): Readout {
     if (this.w < 2 || this.h < 2) return this.readout
+    if (this.paused && !this.once) {
+      this.last = now
+      return this.readout
+    }
+    this.once = false
     const dt = this.last === 0 ? 0.016 : Math.min(0.033, (now - this.last) / 1000)
     this.last = now
     this.time += this.params.reduced ? dt * 0.35 : dt
@@ -329,44 +346,36 @@ export class FieldEngine {
         const Ex = sx * scale * 2.4
         const Ey = sy * scale * 2.4
         const omega = this.q[i] * scalar * (2.2 + 5.8 * this.params.force)
-        let sub = 1
-        const mag = Math.abs(omega) * dt
-        if (mag > 0.4) sub = Math.ceil(mag / 0.4)
-        const h = dt / sub
-        let vx = this.vx[i]
-        let vy = this.vy[i]
-        for (let s = 0; s < sub; s++) {
-          vx += Ex * h * 0.5
-          vy += Ey * h * 0.5
-          const th = -omega * h
-          const c = Math.cos(th)
-          const sn = Math.sin(th)
-          const nvx = c * vx - sn * vy
-          const nvy = sn * vx + c * vy
-          vx = nvx + Ex * h * 0.5
-          vy = nvy + Ey * h * 0.5
-        }
+        let subVx = this.vx[i]
+        let subVy = this.vy[i]
+        const pushed = lorentzPush(subVx, subVy, Ex, Ey, omega, dt)
+        subVx = pushed.vx
+        subVy = pushed.vy
         const kmag = Math.hypot(this.kick.x, this.kick.y)
         if (kmag > 4) {
           const mask = Math.min(1, kmag / (scale * 0.55 + 1))
           const grab = (1 - Math.exp(-7 * dt)) * mask
-          vx += (this.kick.x - vx) * grab
-          vy += (this.kick.y - vy) * grab
+          subVx += (this.kick.x - subVx) * grab
+          subVy += (this.kick.y - subVy) * grab
         }
-        this.vx[i] = vx
-        this.vy[i] = vy
+        this.vx[i] = subVx
+        this.vy[i] = subVy
       } else if (field === "memory") {
-        const tau = 0.62
-        const gamma = 1.45
-        const damp = Math.exp(-dt / tau)
-        const mx = damp * this.mx[i] + (1 - damp) * this.vx[i]
-        const my = damp * this.my[i] + (1 - damp) * this.vy[i]
-        this.mx[i] = mx
-        this.my[i] = my
         const targetX = sx * scale + this.kick.x
         const targetY = sy * scale + this.kick.y
-        this.vx[i] += (1.65 * (targetX - this.vx[i]) - (gamma / tau) * mx) * dt
-        this.vy[i] += (1.65 * (targetY - this.vy[i]) - (gamma / tau) * my) * dt
+        const stepped = memoryStep(
+          this.vx[i],
+          this.vy[i],
+          this.mx[i],
+          this.my[i],
+          targetX,
+          targetY,
+          dt,
+        )
+        this.mx[i] = stepped.mx
+        this.my[i] = stepped.my
+        this.vx[i] = stepped.vx
+        this.vy[i] = stepped.vy
       } else {
         const rate = field === "shear" ? 2.5 : 3.3
         const a = 1 - Math.exp(-rate * dt)

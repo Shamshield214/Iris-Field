@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react"
 import { Download, Eraser, RotateCcw } from "lucide-react"
 import { FieldEngine } from "@/field/engine"
+import { entriesFor } from "@/field/register"
 import {
   BACKGROUNDS,
   DEFAULT_SETTINGS,
@@ -19,6 +20,18 @@ import {
 } from "@/field/types"
 
 const EMPTY: Readout = { speed: 0, circ: 0, scalar: 0, links: 0, n: DEFAULT_SETTINGS.count }
+const MODE_KEY = "iris-field-mode"
+const MODES = [
+  { id: "explore", label: "Explore" },
+  { id: "laboratory", label: "Laboratory" },
+  { id: "atlas", label: "Atlas" },
+] as const
+
+type Mode = (typeof MODES)[number]["id"]
+
+function isMode(value: unknown): value is Mode {
+  return value === "explore" || value === "laboratory" || value === "atlas"
+}
 
 function signed(n: number) {
   const v = n.toFixed(2)
@@ -33,6 +46,8 @@ export function IrisField() {
   const [hydrated, setHydrated] = useState(false)
   const [reduced, setReduced] = useState(false)
   const [readout, setReadout] = useState<Readout>(EMPTY)
+  const [mode, setMode] = useState<Mode>("explore")
+  const [paused, setPaused] = useState(false)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
 
@@ -50,6 +65,8 @@ export function IrisField() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) push(parseSettings(JSON.parse(raw)))
+      const savedMode = localStorage.getItem(MODE_KEY)
+      if (isMode(savedMode)) setMode(savedMode)
     } catch {
       /* keep defaults */
     }
@@ -61,6 +78,11 @@ export function IrisField() {
     if (!hydrated) return
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
   }, [settings, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    localStorage.setItem(MODE_KEY, mode)
+  }, [mode, hydrated])
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -138,7 +160,12 @@ export function IrisField() {
   const light = bg.light
 
   return (
-    <main className="iris-app" data-theme={light ? "light" : "dark"} data-reduced={reduced ? "true" : "false"}>
+    <main
+      className="iris-app"
+      data-theme={light ? "light" : "dark"}
+      data-reduced={reduced ? "true" : "false"}
+      data-mode={mode}
+    >
       <canvas
         ref={canvasRef}
         className="iris-canvas"
@@ -161,6 +188,21 @@ export function IrisField() {
           <p className="kicker">Project Michael</p>
           <h1 className="wordmark">Iris Field</h1>
           <p className="equation">{meta.eq}</p>
+          <div className="choice-row mode-row" role="radiogroup" aria-label="Mode">
+            {MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={mode === item.id}
+                data-active={mode === item.id}
+                className="choice"
+                onClick={() => setMode(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
           <dl className="iris-stats">
             <div>
               <dt>N</dt>
@@ -205,96 +247,172 @@ export function IrisField() {
           </div>
           <p className="blurb">{meta.blurb}</p>
 
-          <Slider
-            label="Particles"
-            min={80}
-            max={2200}
-            step={20}
-            value={settings.count}
-            display={settings.count.toLocaleString("en-US")}
-            onChange={(count) => patch({ count })}
-          />
-          <Slider
-            label="Force"
-            min={0.15}
-            max={2.4}
-            step={0.01}
-            value={settings.force}
-            display={`${settings.force.toFixed(2)}×`}
-            onChange={(force) => patch({ force })}
-          />
-          <Slider
-            label="Trails"
-            min={0}
-            max={1}
-            step={0.01}
-            value={settings.trail}
-            display={settings.trail < 0.04 ? "off" : `${Math.round(settings.trail * 100)}`}
-            onChange={(trail) => patch({ trail })}
-          />
-          <Slider
-            label="Color shift"
-            min={0}
-            max={1}
-            step={0.01}
-            value={settings.shift}
-            display={settings.shift < 0.02 ? "still" : `${Math.round(settings.shift * 100)}`}
-            onChange={(shift) => patch({ shift })}
-          />
-          <Slider
-            label="Links"
-            min={0}
-            max={1}
-            step={0.01}
-            value={settings.link}
-            display={settings.link <= 0.015 ? "off" : `${Math.round(linkRadius(settings.link))} px`}
-            onChange={(link) => patch({ link })}
-          />
+          {mode === "explore" ? (
+            <p className="footnote">
+              Drag the field. Trails are history. Links are not a force. Laboratory holds the controls. Atlas names what is calculated.
+            </p>
+          ) : null}
 
-          <p className="dock-label">Pointer</p>
-          <div className="choice-row" role="radiogroup" aria-label="Pointer force">
-            {POINTERS.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                role="radio"
-                aria-checked={settings.pointer === mode.id}
-                data-active={settings.pointer === mode.id}
-                className="choice"
-                onClick={() => patch({ pointer: mode.id as PointerMode })}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-
-          <p className="dock-label">Background</p>
-          <div className="swatches" role="radiogroup" aria-label="Background color">
-            {BACKGROUNDS.map((swatch) => (
-              <button
-                key={swatch.id}
-                type="button"
-                role="radio"
-                aria-checked={settings.background === swatch.id}
-                aria-label={swatch.label}
-                title={swatch.label}
-                data-active={settings.background === swatch.id}
-                className="swatch"
-                style={{ backgroundColor: swatch.hex }}
-                onClick={() => patch({ background: swatch.id as BackgroundId })}
+          {mode === "laboratory" ? (
+            <>
+              <p className="footnote">
+                Speed is mean |v| divided by the short side of the screen. Circ is angular momentum about the center, not a line integral. Pause freezes the step. Step advances one frame. One field runs at a time.
+              </p>
+              <div className="choice-row pause-row">
+                <button
+                  type="button"
+                  className="choice"
+                  data-active={paused}
+                  onClick={() => {
+                    const next = !paused
+                    setPaused(next)
+                    simRef.current?.setPaused(next)
+                  }}
+                >
+                  {paused ? "Resume" : "Pause"}
+                </button>
+                <button
+                  type="button"
+                  className="choice"
+                  onClick={() => simRef.current?.step()}
+                >
+                  Step
+                </button>
+              </div>
+              <Slider
+                label="Particles"
+                min={80}
+                max={2200}
+                step={20}
+                value={settings.count}
+                display={settings.count.toLocaleString("en-US")}
+                onChange={(count) => patch({ count })}
               />
-            ))}
-          </div>
+              <Slider
+                label="Force"
+                min={0.15}
+                max={2.4}
+                step={0.01}
+                value={settings.force}
+                display={`${settings.force.toFixed(2)}×`}
+                onChange={(force) => patch({ force })}
+              />
+              <Slider
+                label="Trails"
+                min={0}
+                max={1}
+                step={0.01}
+                value={settings.trail}
+                display={settings.trail < 0.04 ? "off" : `${Math.round(settings.trail * 100)}`}
+                onChange={(trail) => patch({ trail })}
+              />
+              <Slider
+                label="Color shift"
+                min={0}
+                max={1}
+                step={0.01}
+                value={settings.shift}
+                display={settings.shift < 0.02 ? "still" : `${Math.round(settings.shift * 100)}`}
+                onChange={(shift) => patch({ shift })}
+              />
+              <Slider
+                label="Links"
+                min={0}
+                max={1}
+                step={0.01}
+                value={settings.link}
+                display={settings.link <= 0.015 ? "off" : `${Math.round(linkRadius(settings.link))} px`}
+                onChange={(link) => patch({ link })}
+              />
 
-          <p className="legend">
-            <i className="swatch-key co" aria-hidden />
-            co-rotating
-            <i className="swatch-key counter" aria-hidden />
-            counter
-          </p>
-          <p className="footnote">
-            Lines take the sign of Δr × v — linkage, not a measured helicity. Illustration, not a certified run.
-          </p>
+              <p className="dock-label">Pointer</p>
+              <div className="choice-row" role="radiogroup" aria-label="Pointer force">
+                {POINTERS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.pointer === item.id}
+                    data-active={settings.pointer === item.id}
+                    className="choice"
+                    onClick={() => patch({ pointer: item.id as PointerMode })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <p className="dock-label">Background</p>
+              <div className="swatches" role="radiogroup" aria-label="Background color">
+                {BACKGROUNDS.map((swatch) => (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.background === swatch.id}
+                    aria-label={swatch.label}
+                    title={swatch.label}
+                    data-active={settings.background === swatch.id}
+                    className="swatch"
+                    style={{ backgroundColor: swatch.hex }}
+                    onClick={() => patch({ background: swatch.id as BackgroundId })}
+                  />
+                ))}
+              </div>
+
+              <p className="legend">
+                <i className="swatch-key co" aria-hidden />
+                co-rotating
+                <i className="swatch-key counter" aria-hidden />
+                counter
+              </p>
+            </>
+          ) : null}
+
+          {mode === "atlas" ? (
+            <div className="atlas">
+              <p className="footnote">
+                Iris is the name of the reference, not a force. Classes are not promoted. Baseline canvas, before any new physical module.
+              </p>
+              {entriesFor(settings.field).map((entry) => (
+                <article key={entry.id} className="atlas-entry">
+                  <header className="atlas-head">
+                    <h2>{entry.title}</h2>
+                    <span className="klass" data-class={entry.klass}>
+                      {entry.klass}
+                    </span>
+                  </header>
+                  <p className="equation">{entry.equation}</p>
+                  <p>
+                    <span>Units. </span>
+                    {entry.units}
+                  </p>
+                  <p>
+                    <span>Assumptions. </span>
+                    {entry.assumptions}
+                  </p>
+                  <p>
+                    <span>Validity. </span>
+                    {entry.validity}
+                  </p>
+                  <p>
+                    <span>Source. </span>
+                    {entry.source}
+                  </p>
+                  <p>
+                    <span>Not claimed. </span>
+                    {entry.notClaimed}
+                  </p>
+                </article>
+              ))}
+            </div>
+          ) : null}
+
+          {mode !== "atlas" ? (
+            <p className="footnote">
+              Lines take the sign of Δr × v — linkage, not a measured helicity. Illustration, not a certified run.
+            </p>
+          ) : null}
         </div>
 
         <div className="dock-actions">

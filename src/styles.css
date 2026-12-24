@@ -387,6 +387,83 @@
   border-color: transparent;
 }
 
+.mode-row {
+  margin-top: 0.7rem;
+}
+
+.mode-row .choice {
+  min-height: 2.35rem;
+  font-size: 0.78rem;
+}
+
+.pause-row {
+  grid-template-columns: 1fr 1fr;
+}
+
+.atlas {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  user-select: text;
+}
+
+.atlas-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--line);
+}
+
+.atlas-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.atlas-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+}
+
+.atlas p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.atlas p span {
+  color: var(--fg);
+}
+
+.atlas .equation {
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.klass {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: var(--copper);
+}
+
+[data-mode="atlas"] .iris-dock {
+  max-height: none;
+}
+
+@media (max-width: 767px) {
+  [data-mode="atlas"] .iris-dock {
+    max-height: 62dvh;
+  }
+}
+
 @media (max-width: 767px) {
   .wordmark {
     font-size: 1.85rem;
