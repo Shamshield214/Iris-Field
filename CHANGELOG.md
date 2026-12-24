@@ -1,5 +1,95 @@
 # Changelog
 
+## 1.7.1 — 1D boundary, dispersion, and step remediation
+
+The 2D3V module is not extended. This entry corrects the 1D electromagnetic PIC and the electrostatic two-stream loader. The solvers were not replaced. The original field checks remain. New checks cover the first wall cell, the half-cell charge, the wall ledger, the CIC shape, the Nyquist eigenmode against a raw start, the Doppler velocity, the drawn-amplitude energy, periodic plot fractions, and one native manual step.
+
+Executed `node --experimental-strip-types --test` on the eight field files: 73 passed, 0 failed. That count is the previous 54 plus the later 1D and 2D checks, including the regressions named below.
+
+### Boundary gather
+
+A wall node gather returned the boundary value for the whole first cell. It now interpolates while the left index is inside the domain and clamps only outside it. A face past the first or last face is the linear extrapolation of the two end faces. On a linear wall field with Δx = 0.2 the errors in Ey, Bz, and Ex are 0, 7.105×10⁻¹⁵, and 2.220×10⁻¹⁶.
+
+### Half-cell charge
+
+Boundary nodes owned a full cell, so a uniform wall plasma was not neutral and the boundary Gauss residual used the wrong volume. End nodes now own Δx/2. Density is deposited number over that volume. Neutrality uses the same weights. Node 0 compares Ex[0]/(Δx/2) with ρ[0], taking exterior Ex = 0. The last node compares −Ex[last]/(Δx/2) with ρ[last]. Continuity uses that divergence. A quiet wall, 8 particles per cell, drive amplitude 0, through 40 steps: ∫ρ dx = 5.274×10⁻¹⁷, boundary |ρ| = 3.553×10⁻¹⁵, Gauss residual 3.553×10⁻¹⁵, continuity residual 0.
+
+### Wall energy
+
+Node energy used a full cell at the wall, and the flux was not the E–B pair Faraday used. Node energy now uses the control volume. After both Faraday halves, Sx = Ey Bz − Ez By uses the boundary E saved before the particle push and B at the new half-step. The account is (K+W) − (K+W)₀ − injected + outgoing. The displayed energy error is still |Δ(K+W)| / |(K+W)₀|.
+
+Same 400-step protocol, Δt = 0.02, A = 0.01, L = 4, Δx = 0.05. Outgoing flux is 0 in every run. Before is the full-cell draft. After is this run.
+
+| Run | | ΔU | Injected | Largest \|account\| | Final account | U0 |
+|---|---|---|---|---|---|---|
+| Prepared skin, ω = 0.5, 4 per cell | before | 9.899×10⁻⁵ | 9.646×10⁻⁵ | 2.952×10⁻⁶ | — | — |
+| | after | 9.947×10⁻⁵ | 1.002×10⁻⁴ | 2.587×10⁻⁶ | −7.46×10⁻⁷ | 2.855×10⁻⁵ |
+| Drive from rest, ω = 0.5 | before | 4.420×10⁻⁴ | 4.435×10⁻⁴ | 2.546×10⁻⁶ | — | 1.350×10⁻⁶ |
+| | after | 4.427×10⁻⁴ | 4.438×10⁻⁴ | 1.806×10⁻⁶ | −1.022×10⁻⁶ | 1.350×10⁻⁶ |
+| Drive from rest, ω = 2 | before | 3.976×10⁻⁴ | 3.974×10⁻⁴ | 2.539×10⁻⁶ | 2.138×10⁻⁷ | 1.350×10⁻⁶ |
+| | after | 3.977×10⁻⁴ | 3.981×10⁻⁴ | 2.138×10⁻⁶ | −4.02×10⁻⁷ | 1.350×10⁻⁶ |
+
+Tolerance, unchanged: |outgoing| < 10⁻¹⁵, largest |account| < 5×10⁻⁶, and |ΔU| greater than 20 times that residual. The residual is not roundoff. `wallJump` is recorded and is already inside ΔU. It is not a second ledger term.
+
+### Two-stream Doppler term
+
+The velocity perturbation used only γ times the displacement. The cold eigenmode also needs the Doppler piece −k v_s times the quadrature of ξ = E / (ω − k v_s)², with ω = iγ and q/m = −1. Before, the fit from t = 6 to 16 was 0.35668, 0.88% above ω_p/(2√2) = 0.353553. After, the loaded velocity matches the formula to 0 once the leapfrog rewind is undone. The fit from t = 0.2 to 4 is 0.353725. The fit from t = 6 to 16 is 0.353371. The early-to-late gap over the analytic rate is 0.00100. The mode at t = 0 is 9.996×10⁻⁵. The late-rate tolerance stays 3%. The new startup tolerance is 5%. The load tolerance is 10⁻¹².
+
+### Drawn electrostatic energy
+
+The 16.99% figure is not a bad diagnostic. Momentum-conserving CIC does not conserve K+W. Over T = 100, 64 cells, Δt = 0.05: amplitude 0.01 with 16 per cell reaches 2.229×10⁻³. Amplitude 0.05 with 16 per cell reaches 0.16985, and ends at 0.1199. The live load, 12 per cell at amplitude 0.05, reaches 0.17763 and ends at 0.1211. Gauss stays near 10⁻¹⁴. The deposit was not changed to an energy-conserving scheme. The linear tolerance stays under 3×10⁻³. The quoted run is required to land in (0.15, 0.19). The live run is required to land in (0.15, 0.20).
+
+### CIC–Yee root
+
+The cold transverse root used for the comparison is Ω² = κ² + ω_p² S(k)², S(k) = [sin ξ / ξ]², ξ = k Δx/2. Aliases are outside that root. Reconfirmed at 64 cells, Δt = 0.01, 16 per cell, k = 1: measured ω = 1.413372599, shape root 1.413373659, gap 1.061×10⁻⁶, fluid root 1.413941433, fluid gap 5.688×10⁻⁴, S = 0.999197, alias weight 5.602×10⁻⁸. Tolerances: alias < 10⁻⁵, shape gap under one quarter of the fluid gap, and shape gap < 2×10⁻⁴.
+
+### CFL margin
+
+A production step was allowed up to c Δt/Δx = 1, and the published Nyquist check started from B = 0. Production now allows only c Δt/Δx ≤ 0.95. The Nyquist eigenmode holds a peak amplitude ratio of 1 at 0.95 and at 1 over 400 steps. A B = 0 checkerboard stays at ratio 1 for 80 steps at CFL 0.5, grows by 161 at CFL 1, and grows by 5.897×10²¹ in 40 steps at CFL 1.2. The frequency formula is undefined only when Ω Δt/2 > 1. The stepper itself does not throw, so the edge can be tested. The engine refuses a production step above 0.95.
+
+### Manual step and reduced motion
+
+One Step previously fed every accumulator the pair interval 1/128, so the PIC step 0.05, the electromagnetic step 0.02, the charge step 1/32, and the string step did not finish. The manual path now takes one native step of each visible scientific module and clears that accumulator. An automatic frame still advances science by the full frame interval. Reduced motion multiplies only the visual swarm interval by 0.35. The lock is that shared rule. It is not a canvas drive of the engine.
+
+### Periodic drawing and the Atlas
+
+A periodic sample j was drawn at j/(N−1), so node N−1 sat on the right edge. It is now at j/N, and a closure sample at 1 repeats node 0. A wall still puts node N−1 at 1. Register rows that cite Atlas §2.4 or §3 link to those sections, and the Atlas view renders the cited text. The electromagnetic sources name Yee, IEEE Trans. Antennas Propag. 14, 302–307 (1966); Boris, Proc. Fourth Conf. Numerical Simulation of Plasmas, Naval Research Laboratory, 3–67 (1970); Esirkepov, Comput. Phys. Commun. 135, 144–153 (2001); Birdsall and Langdon, Plasma Physics via Computer Simulation (1991), ch. 4, 8, and 15.
+
+Not changed, and not claimed as an identity: the wall residual of a few 10⁻⁶, exterior Ex = 0 as a diagnostic rather than a projected boundary, relativistic push, absorbing boundaries, and any further 2D3V development.
+
+## 1.7.0 — 2D3V electromagnetic particle-in-cell
+
+The swarm, the tracer pair, the string, the prescribed charges, the electrostatic PIC, and the 1D3V electromagnetic PIC are unchanged as solvers. The 1D layer gains a closed wall-energy ledger and an explicit CIC shape factor. The 2D layer is a separate clock and a separate state.
+
+Two spatial coordinates and three velocity components. The same normalization as the 1D electromagnetic module: e = m_e = ε0 = n0 = c = 1, so μ0 = 1 and ω_p = 1. Electron q/m = −1. Macroparticle mass is the cell area times the domain, divided by N. The stagger is Yee’s x–y reduction. Faraday is split around Boris. Jx and Jy are Esirkepov’s charge-conserving deposit. Jz is the cloud at the midpoint. The live grid is 32×16, Δt = 0.04, at most 2 steps a frame, and only while that layer is visible. A third index is the 3D extension. It is not allocated. This grid does not resolve a general three-dimensional magnetic topology.
+
+The 1D cold root now includes the linear CIC shape S(k) = [sin(ξ)/ξ]², ξ = k Δx/2, as Ω² = κ² + ω_p² S(k)². The wall-ledger figures first written under this heading used a full cell at the boundary. Those figures are the “before” column of 1.7.1. The corrected half-cell ledger is the “after” column there, and in `src/field/BENCHMARKS.md`.
+
+
+Executed `node --experimental-strip-types --test` on the eight field files: 67 passed, 0 failed, including the previous 54. The new 1D checks are two. The new 2D file is `src/field/em-pic-2d.test.ts`, eleven checks. The manifest is `src/field/BENCHMARKS.md`.
+
+Measured, 1D consolidation:
+
+- Cold transverse wave, 64 cells, Δt = 0.01, 16 particles per cell. Measured ω = 1.413372599. CIC shape root 1.413373659, gap 1.061×10⁻⁶. Yee-fluid root 1.413941433, gap 5.688×10⁻⁴. Shape factor S = 0.999197. First-alias weight 5.602×10⁻⁸. The wall-ledger draft that used to sit here is superseded by 1.7.1 and is not repeated.
+
+
+Measured, 2D:
+
+- Vacuum, 32², Δt = 0.02. Phase gap against the Yee root: axial x 4.62×10⁻¹⁴, axial y 4.62×10⁻¹⁴, oblique (1, 1) 8.88×10⁻¹⁵. div B = 0. Gauss is 0, 0, and 3.19×10⁻¹⁶.
+- Continuum phase error of an axial vacuum wave at 16, 32, 64 cells: 4.727×10⁻³, 1.183×10⁻³, 3.049×10⁻⁴. Order 1.999.
+- Anisotropy, |k| = 10, 48², Δt = 0.02, T = 0.4. Residual angle against the Yee root is 6.2×10⁻¹⁵ on (10, 0) and 1.8×10⁻¹⁵ on (6, 8). Residual angle against c|k| is 0.274 and 0.146.
+- One step of a moving random plasma: continuity 9.21×10⁻¹⁵, div B = 0, Gauss residual 0.802. That Gauss residual is the unprojected charge. It is not a neutral plasma.
+- Divergence-free magnetic field from a node vector potential. Initial div B 1.39×10⁻¹⁷. After 40 particle steps, 1.02×10⁻¹⁶. Gauss residual of that random load is 1.23.
+- Cold transverse wave, ky = 0, 32×4, Δt = 0.02, amplitude 10⁻⁴. Measured ω = 1.410574. CIC shape root 1.410857. Fluid Yee root 1.413126. Gauss 4.14×10⁻¹⁵. Continuity 3.44×10⁻¹⁴.
+- Test-electron gyration, deposit off, ω = 0.8, v = 0.04, one period. Errors at Δt = 0.05, 0.025, 0.0125: 8.37×10⁻⁴, 2.09×10⁻⁴, 5.23×10⁻⁵. Order 1.9997.
+- Langmuir oscillation, 32×4, 4 particles per cell, Δt = 0.025, α = 0.01, T = 12. Gauss 4.90×10⁻¹⁶, continuity 2.54×10⁻¹⁴, work gap 1.61×10⁻¹⁶, field peak 9.870×10⁻⁴, kinetic peak 9.863×10⁻⁴, relative energy error 2.65×10⁻⁴, div B = 0.
+- Loading noise, 16×16, four seeds. rms ρ is 0.3370 at 4 particles per cell and 0.1677 at 16. Ratio 2.010 against √4 = 2.
+- Filamentation, v0 = 0.15, k = 1, seed 10⁻⁵, Δt = 0.04, ny = 4, 4 particles per cell, T = 48. Cold-fluid γ = 0.105771. Fitted |By cosine| from t = 32 to 46: 0.106665, 0.107309, 0.107404 at 16, 32, and 48 cells. Each is within 2% of the root. The differences do not fall monotonically, so no grid order is claimed. A seed of 10⁻⁴ on 32 cells gives γ = 0.107191. v0 = 0 gives a fitted rate −5.30×10⁻⁴ and a peak |By| of 1.002×10⁻⁵. Final |By| of the 10⁻⁵ seed on 32 cells is 8.04×10⁻⁴. Gauss and continuity on the seeded runs stay under 10⁻¹⁴. div B stays 0.
+- Same 32-cell filament with no magnetic seed and a position jitter of 0.001 reaches |By| = 6.84×10⁻⁵, under the grown coherent seed, with continuity 1.63×10⁻¹⁴ and a Gauss residual of 1.71×10⁻³. A jitter of 0.015 on the same grid reaches |By| = 1.688×10⁻³, larger than the grown 10⁻⁵ seed, with continuity 1.95×10⁻¹⁴ and a Gauss residual of 0.0256. A 10⁻⁵ magnetic seed is below that loading noise.
+- Cost of the 1200-step filament runs in this runtime: about 1.4×10⁶ particle-steps/s at 256 particles and about 2.0×10⁶ at 512.
+
+Not in this release: a third spatial dimension, ion motion, a relativistic push, collisions, gravity, reconnection, turbulence, and any coupling among the string, the prescribed wave, the electrostatic PIC, the 1D electromagnetic PIC, and the 2D electromagnetic PIC.
+
 ## 1.6.0 — 1D3V electromagnetic particle-in-cell
 
 The swarm, the tracer pair, the string, the prescribed charges, and the electrostatic PIC are unchanged. The electromagnetic layer is a separate clock and a separate state.

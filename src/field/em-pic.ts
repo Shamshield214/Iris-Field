@@ -23,9 +23,23 @@
  *
  *  Vacuum dispersion of this grid: Ω = κ, with
  *    κ = sin(k Δx/2) / (Δx/2),   Ω = sin(ω Δt/2) / (Δt/2).
- *  Cold transverse fluid on the same grid, before the CIC form factor:
+ *  Cold transverse fluid on the same grid, before the particle shape:
  *    Ω² = ω_p² + κ², so ω² → ω_p² + c² k² as Δx, Δt → 0.
- *  CFL: c Δt / Δx ≤ 1. Plasma: ω_p Δt < 2.
+ *  Linear CIC gather and deposit each contribute S(k) = [sin(ξ)/ξ]², ξ = k Δx/2.
+ *  The principal-zone cold root is therefore Ω² = κ² + ω_p² S(k)².
+ *  The first alias is smaller by about [ξ / (ξ+π)]⁴ and is not in that root.
+ *
+ *  Staggered energy. v and B and J sit at the half-step. E, x, and ρ sit at the integer step.
+ *  Half-step kinetic energy changes by the electric work; the magnetic rotation does none.
+ *  Integer-time kinetic energy is that half-step velocity pushed by Δt/2 with the integer-time field.
+ *  Integer-time field energy advances a copy of B by Δt/2. Their sum is a diagnostic, not an invariant.
+ *  On the driven wall the boundary replaces Ey after the update. The ledger is
+ *    Δ(K + W) = ∫ (S_in − S_out) dt + residual,
+ *  with S_x = Ey Bz − Ez By sampled when E and B are both at the integer time.
+ *  S_out is the flux at the shorted end. A shorted end has Ey = 0, so that flux is zero
+ *  only while the stored face field says so; the account uses the stored values.
+ *
+ *  CFL: a production step requires c Δt/Δx ≤ 0.95. The limit 1 is the Nyquist boundary and is not used. Plasma: ω_p Δt < 2.
  *
  *  Sources: Yee, IEEE Trans. Antennas Propag. 14, 302 (1966);
  *  Boris, Proc. 4th Conf. Num. Sim. Plasmas (1970);
@@ -84,10 +98,36 @@ export type EmState = {
   neutrality: number
   driveAmp: number
   driveOmega: number
+  /** Cumulative Poynting into the domain at the driven end, ∫ S_x(0) dt. */
+  injected: number
+  /** Cumulative Poynting leaving at the far end, ∫ S_x(L) dt. */
+  outgoing: number
+  /** Energy inserted by overwriting the boundary field after the Yee update. */
+  wallJump: number
+  /** (K + W) − (K + W)_0 − injected + outgoing. The closed residual. */
+  account: number
 }
+
+/** Mathematical stability limit. The Nyquist mode is on this boundary, not inside the safe set. */
+export const EM_CFL_LIMIT = 1
+/** Strict margin used for a production step. c Δt/Δx = 1 is excluded. */
+export const EM_CFL_SAFE = 0.95
 
 export function emCfl(dx: number, dt: number, c = EM_C) {
   return (c * dt) / dx
+}
+
+export function emCflAllows(dx: number, dt: number, c = EM_C) {
+  return emCfl(dx, dt, c) <= EM_CFL_SAFE + 1e-12
+}
+
+/** Horizontal position of a plotted sample, as a fraction of the width.
+ *  Periodic node j sits at j/N, and the closure sample N repeats node 0 at the right edge.
+ *  A wall uses N−1 because the last node is the boundary.
+ */
+export function fieldPlotFraction(index: number, nodes: number, periodic: boolean, stagger = 0) {
+  const denom = periodic ? nodes : Math.max(nodes - 1, 1)
+  return (index + stagger) / denom
 }
 
 export function emPlasmaStep(dt: number, omegaP = EM_WP) {
@@ -110,6 +150,34 @@ export function yeeFrequency(k: number, dx: number, dt: number, omegaP = 0) {
   const arg = omega * dt * 0.5
   if (arg > 1) return Number.NaN
   return (2 / dt) * Math.asin(arg)
+}
+
+/** Principal CIC factor S(k) = [sin(ξ)/ξ]², ξ = k Δx/2. S(0) = 1. */
+export function cicShape(k: number, dx: number) {
+  const xi = (k * dx) / 2
+  if (Math.abs(xi) < 1e-14) return 1
+  const ratio = Math.sin(xi) / xi
+  return ratio * ratio
+}
+
+/**
+ * Cold transverse frequency with the Yee curl and the principal CIC form factor.
+ * Ω² = κ² + ω_p² S(k)², then the leapfrog map. Birdsall and Langdon, ch. 8 and 15:
+ * gather and deposit each multiply by S(k). Aliases are left out on purpose.
+ */
+export function shapeFrequency(k: number, dx: number, dt: number, omegaP = EM_WP) {
+  return yeeFrequency(k, dx, dt, omegaP * cicShape(k, dx))
+}
+
+/** Leading alias weight [ξ / (ξ+π)]⁴ relative to the principal S(k)², for |p|=1. */
+export function cicAliasRatio(k: number, dx: number) {
+  const xi = (k * dx) / 2
+  if (Math.abs(xi) < 1e-14) return 0
+  const principal = Math.sin(xi) / xi
+  const alias = Math.sin(xi) / (xi + Math.PI)
+  const p2 = principal * principal
+  const a2 = alias * alias
+  return (a2 * a2) / (p2 * p2)
 }
 
 /** ∂f/∂x of the cutoff profile. */
@@ -183,12 +251,34 @@ function blank(
     neutrality: 0,
     driveAmp: 0,
     driveOmega: 0,
+    injected: 0,
+    outgoing: 0,
+    wallJump: 0,
+    account: 0,
   }
 }
 
 function wrap(x: number, length: number) {
   const m = x % length
   return m < 0 ? m + length : m
+}
+
+function controlVolume(state: EmState, node: number) {
+  if (state.boundary === "periodic") return state.dx
+  if (node === 0 || node === state.nx - 1) return state.dx * 0.5
+  return state.dx
+}
+
+/** ∫ f dx. Wall nodes own a half-cell. Periodic nodes own Δx. */
+export function controlIntegral(state: EmState, values: Float64Array) {
+  if (state.boundary === "periodic") {
+    let sum = 0
+    for (let j = 0; j < state.nx; j++) sum += values[j]
+    return sum * state.dx
+  }
+  let sum = 0.5 * values[0] + 0.5 * values[state.nx - 1]
+  for (let j = 1; j < state.nx - 1; j++) sum += values[j]
+  return sum * state.dx
 }
 
 function gatherNode(values: Float64Array, x: number, state: EmState) {
@@ -199,7 +289,7 @@ function gatherNode(values: Float64Array, x: number, state: EmState) {
     j = mod(j, state.nx)
     return (1 - xi) * values[j] + xi * values[(j + 1) % state.nx]
   }
-  if (j <= 0) return values[0]
+  if (j < 0) return values[0]
   if (j >= state.nx - 1) return values[state.nx - 1]
   return (1 - xi) * values[j] + xi * values[j + 1]
 }
@@ -212,8 +302,10 @@ function gatherFace(values: Float64Array, x: number, state: EmState) {
     j = mod(j, state.nFace)
     return (1 - xi) * values[j] + xi * values[(j + 1) % state.nFace]
   }
-  if (j <= 0) return values[0]
-  if (j >= state.nFace - 1) return values[state.nFace - 1]
+  const last = state.nFace - 1
+  if (last <= 0) return values[0]
+  if (u <= 0) return values[0] + (values[1] - values[0]) * u
+  if (u >= last) return values[last] + (values[last] - values[last - 1]) * (u - last)
   return (1 - xi) * values[j] + xi * values[j + 1]
 }
 
@@ -230,6 +322,11 @@ function fieldsAt(state: EmState, x: number) {
       z: gatherFace(state.bz, x, state),
     },
   }
+}
+
+/** Gather used by the particle push. Exported so the first-cell rule can be checked exactly. */
+export function sampleFields(state: EmState, x: number) {
+  return fieldsAt(state, x)
 }
 
 function faraday(state: EmState, dt: number) {
@@ -295,7 +392,6 @@ export function addLongitudinal(state: EmState, x0: number, x1: number, charge: 
 }
 
 function addTransverse(state: EmState, x: number, vy: number, vz: number, charge: number) {
-  const scale = charge / state.dx
   const u = x / state.dx
   const j = Math.floor(u)
   const xi = u - j
@@ -303,8 +399,9 @@ function addTransverse(state: EmState, x: number, vy: number, vz: number, charge
     if (weight === 0) return
     const index = state.boundary === "periodic" ? mod(node, state.nx) : node
     if (index < 0 || index >= state.nx) return
-    state.jy[index] += scale * vy * weight
-    state.jz[index] += scale * vz * weight
+    const vol = controlVolume(state, index)
+    state.jy[index] += (charge * weight * vy) / vol
+    state.jz[index] += (charge * weight * vz) / vol
   }
   paint(j, 1 - xi)
   paint(j + 1, xi)
@@ -317,7 +414,7 @@ function depositRho(state: EmState) {
     state.neutrality = 0
     return
   }
-  const share = state.boundary === "periodic" ? state.nx / count : state.nFace / count
+  const number = state.L / count
   for (let p = 0; p < count; p++) {
     const u = state.x[p] / state.dx
     const j = Math.floor(u)
@@ -326,17 +423,16 @@ function depositRho(state: EmState) {
       if (weight === 0) return
       const index = state.boundary === "periodic" ? mod(node, state.nx) : node
       if (index < 0 || index >= state.nx) return
-      state.rho[index] += share * weight
+      state.rho[index] += number * weight
     }
     paint(j, 1 - xi)
     paint(j + 1, xi)
   }
-  let mean = 0
   for (let j = 0; j < state.nx; j++) {
-    state.rho[j] = 1 - state.rho[j]
-    mean += state.rho[j]
+    const ne = state.rho[j] / controlVolume(state, j)
+    state.rho[j] = 1 - ne
   }
-  state.neutrality = Math.abs(mean / state.nx)
+  state.neutrality = Math.abs(controlIntegral(state, state.rho)) / state.L
 }
 
 function enforceGauss(state: EmState) {
@@ -354,14 +450,22 @@ function enforceGauss(state: EmState) {
 
 function gaussResidual(state: EmState) {
   let worst = 0
-  const periodic = state.boundary === "periodic"
-  const j0 = periodic ? 0 : 1
-  const j1 = periodic ? state.nx : state.nx - 1
-  for (let j = j0; j < j1; j++) {
-    const right = periodic ? j : j
-    const left = periodic ? mod(j - 1, state.nFace) : j - 1
-    if (left < 0 || right >= state.nFace) continue
-    const div = (state.ex[right] - state.ex[left]) / state.dx
+  const dx = state.dx
+  if (state.boundary === "periodic") {
+    for (let j = 0; j < state.nx; j++) {
+      const left = mod(j - 1, state.nFace)
+      const div = (state.ex[j] - state.ex[left]) / dx
+      worst = Math.max(worst, Math.abs(div - state.rho[j]))
+    }
+    return worst
+  }
+  const half = dx * 0.5
+  worst = Math.max(worst, Math.abs(state.ex[0] / half - state.rho[0]))
+  const last = state.nx - 1
+  const lastFace = state.nFace - 1
+  worst = Math.max(worst, Math.abs(-state.ex[lastFace] / half - state.rho[last]))
+  for (let j = 1; j < last; j++) {
+    const div = (state.ex[j] - state.ex[j - 1]) / dx
     worst = Math.max(worst, Math.abs(div - state.rho[j]))
   }
   return worst
@@ -369,27 +473,28 @@ function gaussResidual(state: EmState) {
 
 function continuityResidual(state: EmState, before: Float64Array, dt: number) {
   let worst = 0
-  const periodic = state.boundary === "periodic"
-  const j0 = periodic ? 0 : 1
-  const j1 = periodic ? state.nx : state.nx - 1
-  for (let j = j0; j < j1; j++) {
-    const right = periodic ? j : j
-    const left = periodic ? mod(j - 1, state.nFace) : j - 1
-    if (left < 0 || right >= state.nFace) continue
-    const div = (state.jx[right] - state.jx[left]) / state.dx
+  const dx = state.dx
+  const record = (j: number, div: number) => {
     const residual = (state.rho[j] - before[j]) / dt + div
     worst = Math.max(worst, Math.abs(residual))
   }
+  if (state.boundary === "periodic") {
+    for (let j = 0; j < state.nx; j++) {
+      const left = mod(j - 1, state.nFace)
+      record(j, (state.jx[j] - state.jx[left]) / dx)
+    }
+    return worst
+  }
+  const half = dx * 0.5
+  record(0, state.jx[0] / half)
+  const last = state.nx - 1
+  for (let j = 1; j < last; j++) record(j, (state.jx[j] - state.jx[j - 1]) / dx)
+  record(last, -state.jx[state.nFace - 1] / half)
   return worst
 }
 
-function sumSquares(values: Float64Array) {
-  let sum = 0
-  for (let i = 0; i < values.length; i++) sum += values[i] * values[i]
-  return sum
-}
-
-/** E and a Faraday-advanced B, both at the integer time. Does not change the state. */
+/** E and a Faraday-advanced B, both at the integer time. Does not change the state.
+ *  Wall nodes are half-cells. Face quantities keep a full Δx. */
 export function integerFieldEnergy(state: EmState) {
   const by = state.by.slice()
   const bz = state.bz.slice()
@@ -401,7 +506,15 @@ export function integerFieldEnergy(state: EmState) {
     bz[j] += -dt * ((state.ey[right] - state.ey[j]) / dx)
     by[j] += dt * ((state.ez[right] - state.ez[j]) / dx)
   }
-  return 0.5 * dx * (sumSquares(state.ex) + sumSquares(state.ey) + sumSquares(state.ez) + sumSquares(by) + sumSquares(bz))
+  let sum = 0
+  for (let j = 0; j < nFace; j++) {
+    sum += (state.ex[j] * state.ex[j] + by[j] * by[j] + bz[j] * bz[j]) * dx
+  }
+  for (let j = 0; j < nx; j++) {
+    const vol = controlVolume(state, j)
+    sum += (state.ey[j] * state.ey[j] + state.ez[j] * state.ez[j]) * vol
+  }
+  return 0.5 * sum
 }
 
 function halfKinetic(state: EmState) {
@@ -431,15 +544,24 @@ function syncKinetic(state: EmState) {
 
 function meanPoynting(state: EmState) {
   let sum = 0
-  const periodic = state.boundary === "periodic"
-  for (let j = 0; j < state.nx; j++) {
-    const left = periodic ? mod(j - 1, state.nFace) : Math.max(0, j - 1)
-    const right = periodic ? mod(j, state.nFace) : Math.min(state.nFace - 1, j)
-    const bz = 0.5 * (state.bz[right] + state.bz[left])
-    const by = 0.5 * (state.by[right] + state.by[left])
-    sum += state.ey[j] * bz - state.ez[j] * by
+  if (state.boundary === "periodic") {
+    for (let j = 0; j < state.nx; j++) {
+      const left = mod(j - 1, state.nFace)
+      const right = mod(j, state.nFace)
+      const bz = 0.5 * (state.bz[right] + state.bz[left])
+      const by = 0.5 * (state.by[right] + state.by[left])
+      sum += state.ey[j] * bz - state.ez[j] * by
+    }
+    return sum / state.nx
   }
-  return sum / state.nx
+  let n = 0
+  for (let j = 1; j < state.nx - 1; j++) {
+    const bz = 0.5 * (state.bz[j] + state.bz[j - 1])
+    const by = 0.5 * (state.by[j] + state.by[j - 1])
+    sum += state.ey[j] * bz - state.ez[j] * by
+    n += 1
+  }
+  return n > 0 ? sum / n : 0
 }
 
 function note(state: EmState) {
@@ -630,6 +752,10 @@ export function stepEmpic(state: EmState, dt = state.dt) {
   state.jz.fill(0)
   faraday(state, dt * 0.5)
   const charge = -state.mass
+  const eyEdge = state.boundary === "wall" ? state.ey[0] : 0
+  const ezEdge = state.boundary === "wall" ? state.ez[0] : 0
+  const eyFar = state.boundary === "wall" ? state.ey[state.nx - 1] : 0
+  const ezFar = state.boundary === "wall" ? state.ez[state.nx - 1] : 0
   for (let p = 0; p < state.x.length; p++) {
     const x0 = state.x[p]
     const field = fieldsAt(state, x0)
@@ -661,12 +787,26 @@ export function stepEmpic(state: EmState, dt = state.dt) {
     state.vz[p] = after.vz
   }
   faraday(state, dt * 0.5)
+  let fluxIn = 0
+  let fluxOut = 0
+  if (state.boundary === "wall") {
+    const face = state.nFace - 1
+    fluxIn = eyEdge * state.bz[0] - ezEdge * state.by[0]
+    fluxOut = eyFar * state.bz[face] - ezFar * state.by[face]
+  }
   ampere(state, dt)
   state.time += dt
+  const held = state.boundary === "wall" ? syncKinetic(state) + integerFieldEnergy(state) : 0
   enforceWall(state)
   if (state.x.length > 0) depositRho(state)
   state.continuity = state.x.length > 0 ? continuityResidual(state, before, dt) : 0
   note(state)
+  if (state.boundary === "wall") {
+    state.injected += fluxIn * dt
+    state.outgoing += fluxOut * dt
+    state.wallJump += state.kinetic + state.field - held
+  }
+  state.account = state.kinetic + state.field - state.total0 - state.injected + state.outgoing
 }
 
 export function energyError(state: EmState) {

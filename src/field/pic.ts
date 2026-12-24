@@ -380,7 +380,9 @@ function loadTwoStream(state: PicState, amplitude: number, v0: number) {
   }
 }
 
-/** ξ = (q/m) E / [−(ω − k v)²] with q/m = −1 and ω = iγ, so ξ = E / (ω − k v)². */
+/** ξ = E / (ω − k v_s)² with q/m = −1 and ω = iγ.
+ *  δv = Re[(γ + i k v_s) ξ̂ e^{ikx}], so the Doppler piece −k v_s times the quadrature of ξ is required.
+ */
 function eigenShift(k: number, vs: number, gamma: number, amplitude: number, x: number) {
   const wr = -k * vs
   const wi = gamma
@@ -392,7 +394,13 @@ function eigenShift(k: number, vs: number, gamma: number, amplitude: number, x: 
   const c = Math.cos(k * x)
   const s = Math.sin(k * x)
   const disp = xiRe * c - xiIm * s
-  return { disp, vel: gamma * disp }
+  const quad = xiIm * c + xiRe * s
+  const vel = gamma * disp - k * vs * quad
+  return { disp, vel }
+}
+
+export function twoStreamMode(k: number, vs: number, amplitude: number, x: number) {
+  return eigenShift(k, vs, twoStreamGrowth(k, Math.abs(vs)), amplitude, x)
 }
 
 export function cloneFrozen(state: PicState): PicState {

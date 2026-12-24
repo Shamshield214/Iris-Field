@@ -321,6 +321,16 @@ export function takeSteps(accumulator: number, frameDt: number, dt: number, maxS
   return { acc, steps }
 }
 
+/** Scientific modules keep the frame dt. Reduced motion does not dilate them. */
+export function scienceFrameDt(frameDt: number) {
+  return frameDt
+}
+
+/** The swarm illustration slows when the viewer asks for reduced motion. */
+export function visualFrameDt(frameDt: number, reduced: boolean) {
+  return reduced ? frameDt * 0.35 : frameDt
+}
+
 export type PairClock = {
   acc: number
   time: number

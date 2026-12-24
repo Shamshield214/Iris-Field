@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react"
 import { Download, Eraser, RotateCcw } from "lucide-react"
 import { FieldEngine } from "@/field/engine"
 import { entriesFor } from "@/field/register"
+import { ATLAS_SECTIONS } from "@/field/atlas"
 import type { PicKind } from "@/field/pic"
 import type { EmKind } from "@/field/em-pic"
 import {
@@ -57,6 +58,19 @@ const EMPTY: Readout = {
   emCont: 0,
   emS: 0,
   emSeries: [],
+  emAccount: 0,
+  emIn: 0,
+  emOut: 0,
+  em2: false,
+  em2K: 0,
+  em2W: 0,
+  em2B: 0,
+  em2Err: 0,
+  em2Gauss: 0,
+  em2Cont: 0,
+  em2Div: 0,
+  em2Time: 0,
+  em2Series: [],
 }
 const MODE_KEY = "iris-field-mode"
 const MODES = [
@@ -90,6 +104,7 @@ export function IrisField() {
   const [lambda, setLambda] = useState(3.3)
   const [picCase, setPicCase] = useState<PicKind>("oscillation")
   const [emCase, setEmCase] = useState<EmKind>("packet")
+  const [em2Case, setEm2Case] = useState<"wave" | "gyro" | "filament">("filament")
   const [layers, setLayers] = useState({
     swarm: true,
     ideal: true,
@@ -98,6 +113,7 @@ export function IrisField() {
     charges: false,
     pic: false,
     em: false,
+    em2: false,
   })
   const settingsRef = useRef(settings)
   const modeRef = useRef(mode)
@@ -122,6 +138,7 @@ export function IrisField() {
       charges: show && layersRef.current.charges,
       pic: show && layersRef.current.pic,
       em: show && layersRef.current.em,
+      em2: show && layersRef.current.em2,
     })
   }
 
@@ -339,7 +356,7 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave, the charges, the electrostatic PIC, and the electromagnetic PIC each have their own clock. None of them pushes the swarm.
+                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave, the charges, the electrostatic PIC, the 1D electromagnetic PIC, and the 2D electromagnetic PIC each have their own clock. None of them pushes the swarm.
               </p>
               <div className="choice-row" role="group" aria-label="Comparison layers">
                 {(
@@ -351,6 +368,7 @@ export function IrisField() {
                     ["charges", "Charges"],
                     ["pic", "PIC"],
                     ["em", "EM"],
+                    ["em2", "EM2"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -408,7 +426,7 @@ export function IrisField() {
                     field {readout.picW.toExponential(2)}, |ΔU| {readout.picErr.toExponential(2)}, neutrality{" "}
                     {readout.picNeut.toExponential(2)}, Gauss {readout.picGauss.toExponential(2)}, separation{" "}
                     {readout.picSep.toExponential(2)}. The drawn oscillation amplitude is 0.05. The linear check uses 0.01. The
-                    drawn two-stream seed is 0.01. The growth-rate check uses 10⁻⁴. Vertical gain is a view. Not Maxwell and not
+                    drawn two-stream seed is 0.01. The growth-rate check uses 10⁻⁴. At α = 0.01 the relative energy error over T = 100 stays under 2.3×10⁻³. At the drawn α = 0.05, same grid and Δt, it reaches 0.170 with 16 particles per cell and 0.178 in the live load. Gauss stays at roundoff. That growth is the momentum-conserving deposit, not a second conservation law. Vertical gain is a view. Not Maxwell and not
                     the vacuum wave.
                   </p>
                   <Spark values={readout.picSeries} label="Electrostatic field energy" />
@@ -440,15 +458,54 @@ export function IrisField() {
                     ))}
                   </div>
                   <p className="footnote">
-                    1D3V electromagnetic PIC. c = 1, ωp = 1. Yee grid, Boris push, charge-conserving current. Δt = 0.02, and c
-                    Δt/Δx stays under 1. Copper is Ey. Teal is Bz. Dots are vy. K {readout.emK.toExponential(2)}, field{" "}
+                    1D3V electromagnetic PIC. c = 1, ωp = 1. Yee grid, Boris push, charge-conserving current. Δt = 0.02. A production step keeps c
+                    Δt/Δx ≤ 0.95. Copper is Ey. Teal is Bz. Dots are vy. K {readout.emK.toExponential(2)}, field{" "}
                     {readout.emW.toExponential(2)}, |ΔU| {readout.emErr.toExponential(2)}, Gauss {readout.emGauss.toExponential(2)},
-                    continuity {readout.emCont.toExponential(2)}, Poynting {readout.emS.toExponential(2)}. The packet is a vacuum
-                    wave. The plasma check uses amplitude 10⁻⁴; the drawing uses 0.02. Cutoff is the prepared ω = 0.5 wall
-                    profile. On that wall |ΔU| is not a closed residual: the boundary replaces Ey. Vertical gain is a view. Not the electrostatic PIC. One spatial dimension: no reconnection, no jet,
-                    no spiral.
+                    continuity {readout.emCont.toExponential(2)}, Poynting {readout.emS.toExponential(2)}, injected{" "}
+                    {readout.emIn.toExponential(2)}, outgoing {readout.emOut.toExponential(2)}, closed residual{" "}
+                    {readout.emAccount.toExponential(2)}. The packet is a vacuum wave. The plasma check uses amplitude 10⁻⁴; the drawing uses 0.02. Cutoff is the prepared ω = 0.5 wall profile. On that wall |ΔU| is not the closed residual: the boundary replaces Ey, and the ledger is the injected Poynting flux. Vertical gain is a view. Not the electrostatic PIC and not the 2D layer. One spatial dimension: no reconnection, no jet, no spiral.
                   </p>
                   <Spark values={readout.emSeries} label="Electromagnetic field energy" />
+                </>
+              ) : null}
+              {layers.em2 ? (
+                <>
+                  <div className="choice-row" role="group" aria-label="Two-dimensional electromagnetic PIC case">
+                    {(
+                      [
+                        ["wave", "Wave"],
+                        ["gyro", "Gyro"],
+                        ["filament", "Filament"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="choice"
+                        aria-pressed={em2Case === id}
+                        data-active={em2Case === id}
+                        onClick={() => {
+                          setEm2Case(id)
+                          simRef.current?.setEm2Case(id)
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="footnote">
+                    2D3V electromagnetic PIC. c = 1, ωp = 1. Yee grid, Boris, charge-conserving current. Live grid 32×16, Δt = 0.04, at most 2 steps a frame.{" "}
+                    {em2Case === "filament"
+                      ? "Upper band is By. Stripes along y are the k = 1 mode of the two cold beams. They are not drawn in."
+                      : em2Case === "gyro"
+                        ? "Upper band is Bz. It is uniform. Dots are test electrons. Deposit is off, so they do not source the field."
+                        : "Upper band is Bz of an oblique vacuum wave. There is no current."}{" "}
+                    Lower band is Jz. Dots are colored by {em2Case === "filament" ? "vz" : "vy"}. Each color scale is that frame’s own maximum, not a unit. K{" "}
+                    {readout.em2K.toExponential(2)}, field {readout.em2W.toExponential(2)}, stored magnetic {readout.em2B.toExponential(2)}, |ΔU|{" "}
+                    {readout.em2Err.toExponential(2)}, Gauss {readout.em2Gauss.toExponential(2)}, continuity {readout.em2Cont.toExponential(2)}, div B{" "}
+                    {readout.em2Div.toExponential(2)}, t {readout.em2Time.toFixed(2)}. The filament drawing uses seed 0.02. The growth-rate check uses 10⁻⁵. This grid does not resolve a three-dimensional magnetic topology.
+                  </p>
+                  <Spark values={readout.em2Series} label="Stored magnetic energy" />
                 </>
               ) : null}
               <p className="footnote">
@@ -621,8 +678,16 @@ export function IrisField() {
           {mode === "atlas" ? (
             <div className="atlas">
               <p className="footnote">
-                Iris is the name of the reference, not a force. Classes are not promoted. A new module stays in its own class and does not rewrite the canvas.
+                Iris is the name of the reference, not a force. Classes are not promoted. A new module stays in its own class and does not rewrite the canvas. The sections below are the Atlas passages this register cites.
               </p>
+              {ATLAS_SECTIONS.map((section) => (
+                <article key={section.id} id={`atlas-${section.id}`} className="atlas-entry">
+                  <header className="atlas-head">
+                    <h2>{section.title}</h2>
+                  </header>
+                  <p>{section.text}</p>
+                </article>
+              ))}
               {entriesFor(settings.field).map((entry) => (
                 <article key={entry.id} className="atlas-entry">
                   <header className="atlas-head">
@@ -647,6 +712,12 @@ export function IrisField() {
                   <p>
                     <span>Source. </span>
                     {entry.source}
+                    {entry.atlas ? (
+                      <>
+                        {" "}
+                        <a href={`#atlas-${entry.atlas}`}>Atlas §{entry.atlas}</a>
+                      </>
+                    ) : null}
                   </p>
                   <p>
                     <span>Not claimed. </span>

@@ -2,18 +2,27 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   coldDispersion,
+  controlIntegral,
   createEmpic,
   cutoffShape,
   emCfl,
+  emCflAllows,
+  EM_CFL_LIMIT,
+  EM_CFL_SAFE,
   emPlasmaStep,
   energyError,
   fieldCentroid,
+  fieldPlotFraction,
   maxAbs,
   meanOf,
   modeCoeff,
+  sampleFields,
   stepEmpic,
   workGap,
   yeeFrequency,
+  cicAliasRatio,
+  cicShape,
+  shapeFrequency,
   type EmState,
 } from "./em-pic.ts"
 
@@ -85,7 +94,25 @@ test("the CFL bound is the difference between a steady Nyquist mode and a growin
   const length = Math.PI * 2
   const ng = 32
   const dx = length / ng
-  const grow = (cfl: number, steps: number) => {
+  const k = Math.PI / dx
+  const eigen = (cfl: number, steps: number) => {
+    const dt = cfl * dx
+    const omega = yeeFrequency(k, dx, dt, 0)
+    const state = createEmpic("vacuum", { ng, dt, L: length, amplitude: 0.01, k })
+    const amp = 0.01
+    for (let j = 0; j < ng; j++) state.ey[j] = amp * Math.cos(Math.PI * j)
+    for (let j = 0; j < state.nFace; j++) {
+      const x = (j + 0.5) * dx
+      state.bz[j] = amp * Math.cos(k * x + omega * dt * 0.5)
+    }
+    let peak = amp
+    for (let n = 0; n < steps; n++) {
+      stepEmpic(state, dt)
+      peak = Math.max(peak, maxAbs(state.ey))
+    }
+    return peak / amp
+  }
+  const raw = (cfl: number, steps: number) => {
     const dt = cfl * dx
     const state = createEmpic("vacuum", { ng, dt: dx * 0.5, L: length, amplitude: 0.01 })
     state.dt = dt
@@ -95,10 +122,18 @@ test("the CFL bound is the difference between a steady Nyquist mode and a growin
     for (let n = 0; n < steps; n++) stepEmpic(state, dt)
     return maxAbs(state.ey) / 0.01
   }
-  const stable = grow(0.5, 80)
-  const unstable = grow(1.2, 40)
-  console.log("cfl", { stable, unstable, limit: 1 })
-  assert.ok(stable < 1.05, `stable ${stable}`)
+  const safe = eigen(EM_CFL_SAFE, 400)
+  const edge = eigen(EM_CFL_LIMIT, 400)
+  const stable = raw(0.5, 80)
+  const rawEdge = raw(EM_CFL_LIMIT, 80)
+  const unstable = raw(1.2, 40)
+  console.log("cfl", { safe, edge, stable, rawEdge, unstable, margin: EM_CFL_SAFE })
+  assert.equal(emCflAllows(dx, EM_CFL_SAFE * dx), true)
+  assert.equal(emCflAllows(dx, EM_CFL_LIMIT * dx), false)
+  assert.ok(safe < 1.001, `safe eigenmode ${safe}`)
+  assert.ok(Math.abs(edge - 1) < 1e-9, `edge eigenmode ${edge}`)
+  assert.ok(stable < 1.05, `raw half ${stable}`)
+  assert.ok(rawEdge > 10, `raw edge ${rawEdge}`)
   assert.ok(unstable > 2, `unstable ${unstable}`)
 })
 
@@ -347,3 +382,128 @@ test("Poynting flux of a periodic vacuum wave accounts for the field energy", ()
   assert.ok(Math.abs(energyDensity - expected) < 0.05 * expected)
   assert.ok(Math.abs(later - energyDensity) / expected < 0.02)
 })
+
+test("the CIC shape, not a finer time step, closes the cold-frequency gap", () => {
+  const length = Math.PI * 2
+  const k = (Math.PI * 2) / length
+  const dt = 0.01
+  const ng = 64
+  const row = oscillateFrequency(ng, dt, 16, 24)
+  const dx = length / ng
+  const shaped = shapeFrequency(k, dx, dt, 1)
+  const yee = yeeFrequency(k, dx, dt, 1)
+  const alias = cicAliasRatio(k, dx)
+  const shapeGap = Math.abs(row.omega - shaped)
+  const yeeGap = Math.abs(row.omega - yee)
+  console.log("shape", {
+    omega: row.omega,
+    shaped,
+    yee,
+    shapeGap,
+    yeeGap,
+    alias,
+    S: cicShape(k, dx),
+  })
+  assert.ok(alias < 1e-5, `alias ${alias}`)
+  assert.ok(shapeGap < yeeGap * 0.25, `shape ${shapeGap} yee ${yeeGap}`)
+  assert.ok(shapeGap < 2e-4, `shape gap ${shapeGap}`)
+})
+
+test("driven-wall energy changes by the injected Poynting flux", () => {
+  const runWall = (omega: number, prepared: boolean) => {
+    const dt = 0.02
+    const state = createEmpic("cutoff", {
+      omega,
+      amplitude: 0.01,
+      L: 4,
+      dx: 0.05,
+      dt,
+      ppc: prepared ? 4 : 0,
+      prepared,
+    })
+    const u0 = state.kinetic + state.field
+    let worst = 0
+    for (let n = 0; n < 400; n++) {
+      stepEmpic(state, dt)
+      worst = Math.max(worst, Math.abs(state.account))
+    }
+    const dU = state.kinetic + state.field - u0
+    return { dU, injected: state.injected, outgoing: state.outgoing, worst, account: state.account, u0 }
+  }
+  const skin = runWall(0.5, true)
+  const drive = runWall(0.5, false)
+  const propagating = runWall(2, false)
+  console.log("wall-account", { skin, drive, propagating })
+  for (const row of [skin, drive, propagating]) {
+    assert.ok(Math.abs(row.outgoing) < 1e-15, `outgoing ${row.outgoing}`)
+    assert.ok(row.worst < 5e-6, `residual ${row.worst}`)
+    assert.ok(Math.abs(row.dU) > row.worst * 20, `injection should dominate the residual`)
+  }
+})
+
+test("periodic samples close on the right edge and wall samples use the last node", () => {
+  const nodes = 64
+  assert.ok(Math.abs(fieldPlotFraction(nodes - 1, nodes, true) - (nodes - 1) / nodes) < 1e-15)
+  assert.notEqual(fieldPlotFraction(nodes - 1, nodes, true), 1)
+  assert.equal(fieldPlotFraction(nodes, nodes, true), 1)
+  assert.equal(fieldPlotFraction(nodes - 1, nodes, false), 1)
+  assert.ok(Math.abs(fieldPlotFraction(0, nodes, true, 0.5) - 0.5 / nodes) < 1e-15)
+  const wallNodes = 81
+  assert.equal(fieldPlotFraction(wallNodes - 1, wallNodes, false), 1)
+  assert.ok(Math.abs(fieldPlotFraction(0, wallNodes, false, 0.5) - 0.5 / (wallNodes - 1)) < 1e-15)
+})
+
+test("a linear field is exact in the first wall cell, including past the first face", () => {
+  const state = createEmpic("cutoff", { L: 4, dx: 0.2, dt: 0.01, ppc: 0, amplitude: 0, prepared: false })
+  const dx = state.dx
+  for (let j = 0; j < state.nx; j++) state.ey[j] = 3 + 5 * j * dx
+  for (let j = 0; j < state.nFace; j++) {
+    const x = (j + 0.5) * dx
+    state.bz[j] = 4 + 7 * x
+    state.ex[j] = -2 + 0.5 * x
+  }
+  const probe = [0, 0.25 * dx, 0.5 * dx, dx, state.L - 0.25 * dx, state.L]
+  let worstE = 0
+  let worstB = 0
+  let worstX = 0
+  for (const x of probe) {
+    const got = sampleFields(state, x)
+    worstE = Math.max(worstE, Math.abs(got.e.y - (3 + 5 * x)))
+    worstB = Math.max(worstB, Math.abs(got.b.z - (4 + 7 * x)))
+    worstX = Math.max(worstX, Math.abs(got.e.x - (-2 + 0.5 * x)))
+  }
+  console.log("first-cell", { dx, worstE, worstB, worstX })
+  assert.ok(worstE < 1e-12, `Ey ${worstE}`)
+  assert.ok(worstB < 1e-12, `Bz ${worstB}`)
+  assert.ok(worstX < 1e-12, `Ex ${worstX}`)
+})
+
+test("a quiet wall plasma is neutral in the half-cells and satisfies boundary Gauss", () => {
+  const state = createEmpic("cutoff", {
+    L: 4,
+    dx: 0.05,
+    dt: 0.02,
+    ppc: 8,
+    amplitude: 0,
+    omega: 0.5,
+    prepared: false,
+  })
+  const charge = controlIntegral(state, state.rho)
+  let boundary = Math.max(Math.abs(state.rho[0]), Math.abs(state.rho[state.nx - 1]))
+  console.log("wall-neutral", { charge, neutrality: state.neutrality, boundary, gauss: state.gauss })
+  assert.ok(Math.abs(charge) < 1e-12, `charge ${charge}`)
+  assert.ok(state.neutrality < 1e-14, `neutrality ${state.neutrality}`)
+  assert.ok(boundary < 1e-12, `boundary density ${boundary}`)
+  assert.ok(state.gauss < 1e-12, `gauss ${state.gauss}`)
+  let worstG = state.gauss
+  let worstC = 0
+  for (let n = 0; n < 40; n++) {
+    stepEmpic(state, state.dt)
+    worstG = Math.max(worstG, state.gauss)
+    worstC = Math.max(worstC, state.continuity)
+  }
+  console.log("wall-neutral-later", { worstG, worstC, neutrality: state.neutrality })
+  assert.ok(worstG < 1e-8, `gauss ${worstG}`)
+  assert.ok(worstC < 1e-8, `continuity ${worstC}`)
+})
+

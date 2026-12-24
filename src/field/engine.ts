@@ -10,7 +10,9 @@ import {
   shearField,
   startClock,
   stepClock,
+  scienceFrameDt,
   takeSteps,
+  visualFrameDt,
   type FieldFn,
   type PairClock,
   type Phase,
@@ -29,11 +31,20 @@ import {
 import {
   EM_DT,
   createEmpic,
+  emCflAllows,
   energyError as emEnergyError,
+  fieldPlotFraction,
   stepEmpic,
   type EmKind,
   type EmState,
 } from "@/field/em-pic"
+import {
+  EM2_DT,
+  createEm2,
+  energyError as em2EnergyError,
+  stepEm2,
+  type Em2State,
+} from "@/field/em-pic-2d"
 import {
   CHARGE_DT,
   CHARGE_E0,
@@ -59,6 +70,8 @@ const HUES = 48
 const SPARKS = 72
 const MAX_EDDIES = 16
 const MAX_RINGS = 6
+
+type Em2View = "wave" | "gyro" | "filament"
 
 type Eddy = { x: number; y: number; strength: number; R: number; age: number; ttl: number }
 type Ring = { x: number; y: number; age: number; ttl: number }
@@ -100,6 +113,19 @@ const EMPTY_READOUT: Readout = {
   emCont: 0,
   emS: 0,
   emSeries: [],
+  emAccount: 0,
+  emIn: 0,
+  emOut: 0,
+  em2: false,
+  em2K: 0,
+  em2W: 0,
+  em2B: 0,
+  em2Err: 0,
+  em2Gauss: 0,
+  em2Cont: 0,
+  em2Div: 0,
+  em2Time: 0,
+  em2Series: [],
 }
 
 export class FieldEngine {
@@ -197,6 +223,15 @@ export class FieldEngine {
   private emAcc = 0
   private emSeries: number[] = []
   private emSeriesNext = 0.25
+  private showEm2 = false
+  private em2Case: Em2View = "filament"
+  private em2: Em2State | null = null
+  private em2Acc = 0
+  private em2Mag = 0
+  private em2Series: number[] = []
+  private em2SeriesNext = 0.4
+  private em2Palette: string[] = []
+  private em2PaletteLight: boolean | null = null
   private pairOn = false
   private speedSum = 0
   private circSum = 0
@@ -216,6 +251,7 @@ export class FieldEngine {
     this.initCharges()
     this.initPic()
     this.initEm()
+    this.initEm2()
   }
 
   setParams(next: Runtime) {
@@ -240,6 +276,7 @@ export class FieldEngine {
     charges: boolean
     pic: boolean
     em: boolean
+    em2: boolean
   }) {
     this.showSwarm = layers.swarm
     this.showIdeal = layers.ideal
@@ -248,6 +285,7 @@ export class FieldEngine {
     this.showCharges = layers.charges
     this.showPic = layers.pic
     this.showEm = layers.em
+    this.showEm2 = layers.em2
   }
 
   setRelax(lambda: number) {
@@ -274,6 +312,12 @@ export class FieldEngine {
     if (kind !== "packet" && kind !== "plasma" && kind !== "cutoff") return
     this.emCase = kind
     this.initEm()
+  }
+
+  setEm2Case(kind: Em2View) {
+    if (kind !== "wave" && kind !== "gyro" && kind !== "filament") return
+    this.em2Case = kind
+    this.initEm2()
   }
 
   resize() {
@@ -358,6 +402,7 @@ export class FieldEngine {
     this.initCharges()
     this.initPic()
     this.initEm()
+    this.initEm2()
     this.paintClear(1)
   }
 
@@ -385,26 +430,26 @@ export class FieldEngine {
         : Math.min(0.033, (now - this.last) / 1000)
     this.last = now
     if (manual) {
-      this.time += PAIR_DT
-      this.decayPointer(PAIR_DT)
-      this.decayEddies(PAIR_DT)
-      this.integrate(PAIR_DT)
+      const visual = visualFrameDt(PAIR_DT, this.params.reduced)
+      this.time += visual
+      this.decayPointer(visual)
+      this.decayEddies(visual)
+      this.integrate(visual)
       this.stepPairFixed()
-      this.accumulateWave(PAIR_DT)
-      this.accumulateCharges(PAIR_DT)
-      this.accumulatePic(PAIR_DT)
-      this.accumulateEm(PAIR_DT)
+      this.stepSelectedOnce()
     } else {
-      const clock = this.params.reduced ? dt * 0.35 : dt
-      this.time += clock
-      this.decayPointer(dt)
-      this.decayEddies(dt)
-      this.integrate(dt)
+      const visual = visualFrameDt(dt, this.params.reduced)
+      const clock = scienceFrameDt(dt)
+      this.time += visual
+      this.decayPointer(visual)
+      this.decayEddies(visual)
+      this.integrate(visual)
       this.accumulatePair(clock)
       this.accumulateWave(clock)
       this.accumulateCharges(clock)
       this.accumulatePic(clock)
       this.accumulateEm(clock)
+      this.accumulateEm2(clock)
     }
     this.buildLinks()
     this.draw(dt)
@@ -444,6 +489,19 @@ export class FieldEngine {
       emCont: this.em?.continuity ?? 0,
       emS: this.em?.poynting ?? 0,
       emSeries: this.emSeries,
+      emAccount: this.em?.account ?? 0,
+      emIn: this.em?.injected ?? 0,
+      emOut: this.em?.outgoing ?? 0,
+      em2: this.showEm2,
+      em2K: this.em2?.kinetic ?? 0,
+      em2W: this.em2?.field ?? 0,
+      em2B: this.em2Mag,
+      em2Err: this.em2 ? em2EnergyError(this.em2) : 0,
+      em2Gauss: this.em2?.gauss ?? 0,
+      em2Cont: this.em2?.continuity ?? 0,
+      em2Div: this.em2?.divB ?? 0,
+      em2Time: this.em2?.time ?? 0,
+      em2Series: this.em2Series,
     }
     return this.readout
   }
@@ -544,6 +602,35 @@ export class FieldEngine {
       this.pairSeries.push(diag.sepMean)
       if (this.pairSeries.length > 64) this.pairSeries.shift()
       this.seriesNext += 0.0625
+    }
+  }
+
+  private stepSelectedOnce() {
+    if (this.showWave) {
+      const dt = waveDt(this.wave.phi.length)
+      stepWave(this.wave, dt)
+      this.waveErr = waveError(this.wave)
+      this.waveAcc = 0
+    }
+    if (this.showCharges) {
+      this.stepCharges()
+      this.chargeAcc = 0
+    }
+    if (this.showPic && this.pic && this.picTwin) {
+      stepPic(this.pic, PIC_DT)
+      stepPic(this.picTwin, PIC_DT)
+      this.picAcc = 0
+      this.notePic()
+    }
+    if (this.showEm && this.em && emCflAllows(this.em.dx, EM_DT)) {
+      stepEmpic(this.em, EM_DT)
+      this.emAcc = 0
+      this.noteEm()
+    }
+    if (this.showEm2 && this.em2) {
+      stepEm2(this.em2)
+      this.em2Acc = 0
+      this.noteEm2()
     }
   }
 
@@ -701,10 +788,59 @@ export class FieldEngine {
 
   private accumulateEm(frameDt: number) {
     if (!this.showEm || !this.em) return
+    if (!emCflAllows(this.em.dx, EM_DT)) return
     const taken = takeSteps(this.emAcc, frameDt, EM_DT, 4)
     this.emAcc = taken.acc
     for (let n = 0; n < taken.steps; n++) stepEmpic(this.em, EM_DT)
     if (taken.steps > 0) this.noteEm()
+  }
+
+  private initEm2() {
+    if (this.em2Case === "wave") {
+      this.em2 = createEm2("oblique", { nx: 32, ny: 16, dt: EM2_DT, amplitude: 0.08, kx: 1, ky: 1 })
+    } else if (this.em2Case === "gyro") {
+      this.em2 = createEm2("gyro", {
+        nx: 32,
+        ny: 16,
+        dt: EM2_DT,
+        count: 36,
+        speed: 0.06,
+        omega: 0.8,
+        deposit: false,
+      })
+    } else {
+      this.em2 = createEm2("filament", {
+        nx: 32,
+        ny: 16,
+        ppc: 4,
+        dt: EM2_DT,
+        amplitude: 0.02,
+        kx: 1,
+        v0: 0.15,
+      })
+    }
+    this.em2Acc = 0
+    this.em2Mag = storedMagnetic(this.em2)
+    this.em2Series = [this.em2Mag]
+    this.em2SeriesNext = 0.4
+  }
+
+  private noteEm2() {
+    if (!this.em2) return
+    this.em2Mag = storedMagnetic(this.em2)
+    if (this.em2.time + 1e-12 >= this.em2SeriesNext) {
+      this.em2Series.push(this.em2Mag)
+      if (this.em2Series.length > 64) this.em2Series.shift()
+      this.em2SeriesNext += 0.4
+    }
+  }
+
+  private accumulateEm2(frameDt: number) {
+    if (!this.showEm2 || !this.em2) return
+    const taken = takeSteps(this.em2Acc, frameDt, EM2_DT, 2)
+    this.em2Acc = taken.acc
+    for (let n = 0; n < taken.steps; n++) stepEm2(this.em2)
+    if (taken.steps > 0) this.noteEm2()
   }
 
   private backlogSeconds() {
@@ -715,6 +851,7 @@ export class FieldEngine {
     if (this.chargeAcc + 1e-12 >= CHARGE_DT) waiting = Math.max(waiting, this.chargeAcc)
     if (this.picAcc + 1e-12 >= PIC_DT) waiting = Math.max(waiting, this.picAcc)
     if (this.emAcc + 1e-12 >= EM_DT) waiting = Math.max(waiting, this.emAcc)
+    if (this.em2Acc + 1e-12 >= EM2_DT) waiting = Math.max(waiting, this.em2Acc)
     return waiting
   }
 
@@ -1000,6 +1137,7 @@ export class FieldEngine {
     this.drawCharges()
     this.drawPic()
     this.drawEm()
+    this.drawEm2()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
@@ -1093,23 +1231,20 @@ export class FieldEngine {
     const vGain = pic.kind === "twostream" ? this.short * 0.2 : this.short * 2.2
     const eGain = pic.kind === "twostream" ? this.short * 0.7 : this.short * 1.1
     const ng = pic.ng
-    ctx.beginPath()
-    for (let j = 0; j < ng; j++) {
-      const sx = (j / (ng - 1)) * this.w
-      const sy = mid - pic.eNode[j] * eGain
-      if (j === 0) ctx.moveTo(sx, sy)
-      else ctx.lineTo(sx, sy)
+    const strokeGrid = (value: (index: number) => number) => {
+      ctx.beginPath()
+      for (let j = 0; j <= ng; j++) {
+      const sx = fieldPlotFraction(j, ng, true) * this.w
+        const sy = mid - value(j % ng) * eGain
+        if (j === 0) ctx.moveTo(sx, sy)
+        else ctx.lineTo(sx, sy)
+      }
     }
+    strokeGrid((j) => pic.eNode[j])
     ctx.strokeStyle = this.light ? "rgba(138, 69, 24, 0.9)" : "rgba(224, 163, 106, 0.88)"
     ctx.lineWidth = 1.25
     ctx.stroke()
-    ctx.beginPath()
-    for (let j = 0; j < ng; j++) {
-      const sx = (j / (ng - 1)) * this.w
-      const sy = mid - pic.rho[j] * eGain
-      if (j === 0) ctx.moveTo(sx, sy)
-      else ctx.lineTo(sx, sy)
-    }
+    strokeGrid((j) => pic.rho[j])
     ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.5)" : "rgba(86, 214, 190, 0.45)"
     ctx.lineWidth = 1
     ctx.stroke()
@@ -1139,14 +1274,16 @@ export class FieldEngine {
     const ctx = this.ctx
     const em = this.em
     const mid = this.h * 0.22
-    const span = Math.max(em.nx - 1, 1)
     const eGain = em.kind === "packet" ? this.short * 0.45 : em.kind === "cutoff" ? this.short * 6 : this.short * 3.2
     const bGain = em.kind === "packet" ? this.short * 0.45 : this.short * 3.2
     const vGain = em.kind === "cutoff" ? this.short * 8 : this.short * 5
+    const periodic = em.boundary === "periodic"
+    const nodeCount = periodic ? em.nx + 1 : em.nx
     ctx.beginPath()
-    for (let j = 0; j < em.nx; j++) {
-      const sx = (j / span) * this.w
-      const sy = mid - em.ey[j] * eGain
+    for (let j = 0; j < nodeCount; j++) {
+      const index = periodic ? j % em.nx : j
+      const sx = fieldPlotFraction(j, em.nx, periodic) * this.w
+      const sy = mid - em.ey[index] * eGain
       if (j === 0) ctx.moveTo(sx, sy)
       else ctx.lineTo(sx, sy)
     }
@@ -1155,7 +1292,7 @@ export class FieldEngine {
     ctx.stroke()
     ctx.beginPath()
     for (let j = 0; j < em.nFace; j++) {
-      const sx = ((j + 0.5) / span) * this.w
+      const sx = fieldPlotFraction(j, em.nx, periodic, 0.5) * this.w
       const sy = mid - em.bz[j] * bGain
       if (j === 0) ctx.moveTo(sx, sy)
       else ctx.lineTo(sx, sy)
@@ -1170,6 +1307,79 @@ export class FieldEngine {
       const sy = mid - em.vy[p] * vGain
       ctx.beginPath()
       ctx.arc(sx, sy, 1.5, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  private ensureEm2Palette() {
+    if (this.em2PaletteLight === this.light && this.em2Palette.length === 25) return
+    this.em2PaletteLight = this.light
+    const paper = this.light ? [236, 228, 214] : [22, 20, 18]
+    const teal = this.light ? [14, 110, 98] : [64, 186, 166]
+    const copper = this.light ? [138, 69, 24] : [206, 132, 72]
+    const mix = (a: number[], b: number[], u: number) => {
+      const r = Math.round(a[0] + (b[0] - a[0]) * u)
+      const g = Math.round(a[1] + (b[1] - a[1]) * u)
+      const bl = Math.round(a[2] + (b[2] - a[2]) * u)
+      return `rgb(${r},${g},${bl})`
+    }
+    this.em2Palette = []
+    for (let i = 0; i < 25; i++) {
+      const t = (i / 24) * 2 - 1
+      this.em2Palette.push(t < 0 ? mix(paper, teal, -t) : mix(paper, copper, t))
+    }
+  }
+
+  private paintFieldBand(
+    values: Float64Array,
+    nx: number,
+    ny: number,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+    floor: number,
+  ) {
+    let peak = floor
+    for (let i = 0; i < values.length; i++) peak = Math.max(peak, Math.abs(values[i]))
+    const ctx = this.ctx
+    const cw = width / nx
+    const ch = height / ny
+    this.ensureEm2Palette()
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const t = values[i + nx * j] / peak
+        const bin = Math.max(0, Math.min(24, Math.round(((t + 1) * 0.5) * 24)))
+        ctx.fillStyle = this.em2Palette[bin]
+        ctx.fillRect(left + i * cw, top + j * ch, cw + 0.5, ch + 0.5)
+      }
+    }
+  }
+
+  private drawEm2() {
+    if (!this.showEm2 || !this.em2) return
+    const state = this.em2
+    const ctx = this.ctx
+    const top = this.h * 0.5
+    const bandH = Math.max(72, Math.min(this.h * 0.26, 240))
+    const left = this.w * 0.04
+    const width = this.w * 0.92
+    const magnetic = this.em2Case === "filament" ? state.by : state.bz
+    this.paintFieldBand(magnetic, state.nx, state.ny, left, top, width, bandH, 1e-4)
+    this.paintFieldBand(state.jz, state.nx, state.ny, left, top + bandH + 6, width, Math.max(18, bandH * 0.22), 1e-4)
+    if (state.x.length === 0) return
+    const component = this.em2Case === "filament" ? state.vz : state.vy
+    let vPeak = 1e-4
+    for (let p = 0; p < component.length; p++) vPeak = Math.max(vPeak, Math.abs(component[p]))
+    const stride = this.h < 520 || state.x.length > 1600 ? 2 : 1
+    const radius = stride === 1 ? 1.7 : 2.1
+    this.ensureEm2Palette()
+    for (let p = 0; p < state.x.length; p += stride) {
+      const t = component[p] / vPeak
+      const bin = Math.max(0, Math.min(24, Math.round(((t + 1) * 0.5) * 24)))
+      ctx.fillStyle = this.em2Palette[bin]
+      ctx.beginPath()
+      ctx.arc((state.x[p] / state.Lx) * width + left, (state.y[p] / state.Ly) * bandH + top, radius, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -1391,4 +1601,14 @@ export class FieldEngine {
       s.hue = this.params.pointer === "push" ? 18 : 32
     }
   }
+}
+
+function storedMagnetic(state: Em2State) {
+  const area = state.dx * state.dy
+  let sum = 0
+  const n = state.bx.length
+  for (let i = 0; i < n; i++) {
+    sum += state.bx[i] * state.bx[i] + state.by[i] * state.by[i] + state.bz[i] * state.bz[i]
+  }
+  return 0.5 * area * sum
 }

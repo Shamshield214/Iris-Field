@@ -16,9 +16,16 @@ import {
   stepClock,
   stepEuler,
   stepRelax,
+  scienceFrameDt,
+  takeSteps,
   toroidal,
+  visualFrameDt,
   type Phase,
 } from "./compare.ts"
+import { EM_DT } from "./em-pic.ts"
+import { PIC_DT } from "./pic.ts"
+import { CHARGE_DT } from "./plane-wave.ts"
+import { waveDt } from "./wave.ts"
 
 test("minimum image is the short periodic arc", () => {
   const box = FIELD_PERIOD.flux
@@ -141,4 +148,19 @@ test("stronger relaxation approaches the passive tracer, then the Euler limit", 
   const toEuler = Math.hypot(euler.x - stiff.x, euler.y - stiff.y)
   console.log("lambda-400-vs-euler", toEuler)
   assert.ok(toEuler < 1e-3)
+})
+
+test("a manual step is one native timestep, and reduced motion does not dilate science", () => {
+  const native = [EM_DT, PIC_DT, CHARGE_DT, waveDt()]
+  for (const dt of native) {
+    const starved = takeSteps(0, PAIR_DT, dt, 4)
+    const once = takeSteps(0, dt, dt, 4)
+    assert.equal(starved.steps, 0, `pair interval must not finish ${dt}`)
+    assert.equal(once.steps, 1)
+    assert.ok(Math.abs(once.acc) < 1e-12)
+  }
+  const frame = 0.016
+  assert.equal(scienceFrameDt(frame), frame)
+  assert.ok(Math.abs(visualFrameDt(frame, true) - frame * 0.35) < 1e-15)
+  assert.equal(visualFrameDt(frame, false), frame)
 })

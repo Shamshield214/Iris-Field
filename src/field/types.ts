@@ -109,6 +109,19 @@ export type Readout = {
   emCont: number
   emS: number
   emSeries: number[]
+  emAccount: number
+  emIn: number
+  emOut: number
+  em2: boolean
+  em2K: number
+  em2W: number
+  em2B: number
+  em2Err: number
+  em2Gauss: number
+  em2Cont: number
+  em2Div: number
+  em2Time: number
+  em2Series: number[]
 }
 
 export const STORAGE_KEY = "iris-field-v1"

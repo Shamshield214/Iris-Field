@@ -6,6 +6,7 @@ import {
   createPic,
   energyError,
   fft,
+  gather,
   leapfrogFrequency,
   leapfrogUniform,
   meanSeparation,
@@ -13,6 +14,7 @@ import {
   sineCoeff,
   stepPic,
   twoStreamGrowth,
+  twoStreamMode,
   twoStreamOmega2,
   type PicState,
 } from "./pic.ts"
@@ -320,7 +322,61 @@ test("two-stream mode grows near the cold-fluid rate", () => {
   assert.ok(state.neutrality < 1e-9)
   assert.ok(Math.abs(gamma - expected) / expected < 0.03)
   assert.ok(energyError(state) < 2e-3)
+  const early = fitSlope(samples, 0.2, 4)
+  console.log("two-stream-early", { early, late: gamma, gap: Math.abs(early - gamma) / expected })
+  assert.ok(Math.abs(early - gamma) / expected < 0.05, `startup ${early} late ${gamma}`)
 })
+
+test("the two-stream velocity keeps the Doppler term", () => {
+  const k = 1
+  const v0 = Math.sqrt(3 / 8)
+  const amplitude = 1e-4
+  const x = 0.3
+  const plus = twoStreamMode(k, v0, amplitude, x)
+  const minus = twoStreamMode(k, -v0, amplitude, x)
+  const gamma = twoStreamGrowth(k, v0)
+  console.log("doppler", { plus, minus, gamma, gap: plus.vel - gamma * plus.disp })
+  assert.ok(Math.abs(plus.vel - gamma * plus.disp) > 1e-7)
+  const state = createPic("twostream", { ng: 128, ppc: 32, dt: 0.02, amplitude, v0, L: Math.PI * 2 })
+  const half = state.x.length >> 1
+  const length = state.L
+  let worst = 0
+  for (let i = 0; i < half; i++) {
+    const x0 = ((i + 0.5) * length) / half
+    const expected = twoStreamMode((Math.PI * 2) / length, v0, amplitude, x0)
+    const e = gather(state, state.x[i])
+    const vEigen = state.v[i] - e * state.dt * 0.5
+    worst = Math.max(worst, Math.abs(vEigen - (v0 + expected.vel)))
+  }
+  console.log("doppler-load", { worst })
+  assert.ok(worst < 1e-12, `load ${worst}`)
+})
+
+test("the drawn oscillation amplitude is outside the linear energy bound", () => {
+  const dt = 0.05
+  const steps = Math.round(100 / dt)
+  const runWorst = (amplitude: number, ppc: number) => {
+    const state = createPic("oscillation", { ng: 64, ppc, dt, amplitude })
+    let worst = 0
+    let worstGauss = 0
+    for (let n = 0; n < steps; n++) {
+      stepPic(state, dt)
+      worst = Math.max(worst, energyError(state))
+      worstGauss = Math.max(worstGauss, state.gauss)
+    }
+    return { worst, worstGauss, end: energyError(state) }
+  }
+  const linear = runWorst(0.01, 16)
+  const quoted = runWorst(0.05, 16)
+  const live = runWorst(0.05, 12)
+  console.log("energy-amplitude", { linear, quoted, live })
+  assert.ok(linear.worst < 3e-3, `linear ${linear.worst}`)
+  assert.ok(quoted.worst > 0.15 && quoted.worst < 0.19, `quoted ${quoted.worst}`)
+  assert.ok(live.worst > 0.15 && live.worst < 0.2, `live ${live.worst}`)
+  assert.ok(quoted.worstGauss < 1e-8)
+  assert.ok(live.worstGauss < 1e-8)
+})
+
 
 function fitSlope(samples: { t: number; a: number }[], t0: number, t1: number) {
   let n = 0

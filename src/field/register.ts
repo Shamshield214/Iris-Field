@@ -13,6 +13,8 @@ export type RegisterEntry = {
   assumptions: string
   validity: string
   source: string
+  /** Iris Atlas section id, when the entry cites one. */
+  atlas?: string
   notClaimed: string
 }
 
@@ -28,6 +30,7 @@ export const REGISTER: RegisterEntry[] = [
       "ψ is a chosen smooth function of the screen and a slow phase. Derivatives use a fixed central stencil of 2×10⁻³.",
     validity: "Any 2D domain where that stencil resolves ψ. Not a solution of the induction equation.",
     source: "Ideal MHD constraint ∇·B = 0, Iris Atlas §2.4. The constraint is established. This ψ is not.",
+    atlas: "2.4",
     notClaimed: "Not a magnetic field in tesla. Not frozen-in field lines. Not helicity.",
   },
   {
@@ -52,6 +55,7 @@ export const REGISTER: RegisterEntry[] = [
     assumptions: "E is built so ∂Ey/∂u = ∂Ex/∂v. Bz is not obtained from a current.",
     validity: "2D electrostatic identity plus an imposed out-of-plane B. One sample of E and Bz per frame.",
     source: "Lorentz force is established. This E and Bz are illustrations, Atlas §2.4 only for the magnetic constraint that is not solved here.",
+    atlas: "2.4",
     notClaimed: "Not Maxwell’s equations. Not a plasma. Not SI cyclotron motion.",
   },
   {
@@ -89,6 +93,7 @@ export const REGISTER: RegisterEntry[] = [
       "v is frozen over the step, so z updates by the exact exponential. F is the flux field plus the pointer, not a projected generator.",
     validity: "Linear constant-coefficient reduction, Atlas §3. Holds while τ and γ stay constant.",
     source: "Exact variation-of-constants kernel for ż = −z/τ + v. Atlas §3. Mori–Zwanzig is cited there only under a specified inner product, which this screen does not have.",
+    atlas: "3",
     notClaimed: "Not a microscopic derivation. Not information in bits. Not a force of nature named memory.",
   },
   {
@@ -125,6 +130,7 @@ export const REGISTER: RegisterEntry[] = [
     assumptions: "Drawn after the step. They do not change velocity.",
     validity: "A picture of local sense of rotation between neighbors.",
     source: "Display choice. Atlas §2.4: helicity is not this score.",
+    atlas: "2.4",
     notClaimed: "Not magnetic helicity. Not a bond. Not a measured correlation.",
   },
   {
@@ -235,7 +241,7 @@ export const REGISTER: RegisterEntry[] = [
     assumptions:
       "Periodic three-point Laplacian. Mean ρ is removed so Poisson has a solution. The drawn oscillation uses α = 0.05. The linear check uses 0.01. Momentum-conserving CIC does not make K+W exact.",
     validity:
-      "Quiet cold equilibrium keeps E = 0. Continuum Poisson error is second order in Δx. Random loading noise falls about as 1/√N. Over T = 100 the relative energy error of the small oscillation stayed under 2.3×10⁻³.",
+      "Quiet cold equilibrium keeps E = 0. Continuum Poisson error is second order in Δx. Random loading noise falls about as 1/√N. Over T = 100 the relative energy error of the α = 0.01 oscillation stayed under 2.3×10⁻³. The same run at α = 0.05 reaches 0.170. Gauss remains at roundoff. The scheme is momentum conserving, not energy conserving.",
     source: "Birdsall and Langdon (1991), ch. 2–4, the ES1 cycle. Part 2 for the spatial grid and the finite time step.",
     notClaimed:
       "Not the 1D3V electromagnetic PIC module. That module is separate and does not replace this electrostatic reference. Rings are the same particles in the frozen initial field. Their separation is the missing feedback, not a second species. No imposed clumps.",
@@ -247,9 +253,10 @@ export const REGISTER: RegisterEntry[] = [
     klass: "ESTABLISHED",
     equation: "1 = (ω_p²/2) [1/(ω−k v0)² + 1/(ω+k v0)²]. γ_max = ω_p/(2√2) at k v0 = ω_p √(3/8).",
     units: "ω_p = 1. The check uses k = 1 and v0 = √(3/8). Seed amplitude 10⁻⁴.",
-    assumptions: "Equal cold electron beams, fixed ions, linear regime. The initial shift is the growing eigenmode, not a drawn vortex.",
-    validity: "Unstable for |k v0| < ω_p. The measured mode-1 growth from t = 6 to 16 is compared with γ_max. Saturation is not given an analytical amplitude.",
-    source: "Cold-fluid dielectric for symmetric counter-streaming electrons. The branches are derived in the module and checked against γ_max.",
+    assumptions: "Equal cold electron beams, fixed ions, linear regime. The initial shift is the growing eigenmode, including the Doppler term in δv. Not a drawn vortex.",
+    validity: "Unstable for |k v0| < ω_p. Growth is compared from the start of the run and again on t = 6 to 16. Saturation is not given an analytical amplitude.",
+    source:
+      "Cold-fluid dielectric for symmetric counter-streaming electrons. δv = Re[(γ + i k v_s) ξ]. The branches are derived in the module and checked against γ_max = ω_p / (2√2).",
     notClaimed: "Not a scripted instability. Not a warm-beam or relativistic dispersion. Not coupled to the vacuum wave, the electromagnetic PIC layer, or the swarm.",
   },
   {
@@ -264,7 +271,7 @@ export const REGISTER: RegisterEntry[] = [
       "Nonrelativistic. Fixed ions. No collisions, no gravity, no radiation reaction. Fields vary only with x, so ∇·B = ∂Bx/∂x = 0 by construction.",
     validity: "Cold transverse waves obey ω² = ω_p² + c² k². Below cutoff, ω < ω_p, the wall profile is evanescent.",
     source:
-      "Maxwell’s equations and the Lorentz force. Cold-plasma dispersion and cutoff: Chen, Introduction to Plasma Physics, ch. 4. Griffiths, Introduction to Electrodynamics, ch. 9, for the vacuum wave.",
+      "Maxwell’s equations and the Lorentz force. Cold-plasma dispersion and cutoff: Chen, F. F., Introduction to Plasma Physics and Controlled Fusion, ch. 4. Vacuum wave: Griffiths, D. J., Introduction to Electrodynamics, ch. 9.",
     notClaimed:
       "Not a two- or three-dimensional field. Not reconnection, turbulence, a jet, or a spiral. Those need more than one spatial dimension.",
   },
@@ -274,16 +281,80 @@ export const REGISTER: RegisterEntry[] = [
     field: "shared",
     klass: "SIMULATED",
     equation:
-      "Yee faces and nodes. Boris leapfrog. Esirkepov Jx from the cloud. CFL c Δt/Δx ≤ 1. ω_p Δt < 2. Ω² = ω_p² + κ², κ = sin(k Δx/2)/(Δx/2).",
-    units: "Live step 0.02, at most 4 steps a frame. Packet grid 128. Plasma grid 64, 8 particles per cell. Cutoff Δx = 0.05.",
+      "Yee faces and nodes. Boris leapfrog. Esirkepov Jx. Wall nodes are half-cells. Production CFL c Δt/Δx ≤ 0.95. ω_p Δt < 2. Ω² = κ² + ω_p² S(k)², S = [sin ξ / ξ]², ξ = k Δx/2, κ = sin(ξ)/(Δx/2).",
+    units: "Live step 0.02, at most 4 steps a frame, and one native step from the manual control. Packet grid 128. Plasma grid 64, 8 particles per cell. Cutoff Δx = 0.05.",
     assumptions:
-      "Periodic, except the cutoff wall: Ey is driven at one end and zero at the other. Mean Ex is removed when Gauss is integrated. The drawn plasma amplitude is 0.02. The linear check uses 10⁻⁴.",
+      "Periodic, except the cutoff wall: Ey is driven at one end and zero at the other. Exterior Ex on that wall is taken to be zero in the half-cell Gauss diagnostic. The shape root keeps only the principal CIC zone. The drawn plasma amplitude is 0.02. The linear check uses 10⁻⁴.",
     validity:
-      "A vacuum mode stays on the Yee phase. Gauss and continuity stay at roundoff when particles move. The magnetic field does no work. A coarse grid and the CIC shape move the cold frequency before the time step does.",
+      "A vacuum mode stays on the Yee phase. The Nyquist mode at c Δt/Δx = 1 is the stability boundary and is not a production step. Gauss and continuity, including the wall half-cells, stay at roundoff when particles move. The magnetic field does no work. The closed wall residual is Δ(K+W) minus the boundary Poynting.",
     source:
-      "Yee, IEEE Trans. Antennas Propag. 14, 302 (1966). Boris (1970). Esirkepov, Comput. Phys. Commun. 135, 144 (2001). Birdsall and Langdon (1991), ch. 4 and 15.",
+      "Yee, K. S., IEEE Trans. Antennas Propag. 14, 302–307 (1966). Boris, J. P., Proc. Fourth Conf. Numerical Simulation of Plasmas, Naval Research Laboratory, 3–67 (1970). Esirkepov, T. Zh., Comput. Phys. Commun. 135, 144–153 (2001). Birdsall, C. K. and Langdon, A. B., Plasma Physics via Computer Simulation (1991), ch. 4, 8 and 15.",
     notClaimed:
-      "Not the electrostatic PIC module and not the prescribed vacuum-wave charges. Not an exact energy invariant once the grid and the particle shape are present. Poynting is the discrete face-averaged flux, not a laboratory measurement.",
+      "Not the electrostatic PIC module and not the prescribed vacuum-wave charges. Not the separate 2D3V electromagnetic PIC. Not an exact energy invariant once the grid and the particle shape are present. Poynting is the discrete face-averaged flux, not a laboratory measurement.",
+  },
+  {
+    id: "maxwell-2d3v",
+    title: "Maxwell–Lorentz, two dimensions",
+    field: "shared",
+    klass: "ESTABLISHED",
+    equation:
+      "∂Bx/∂t = −∂Ez/∂y, ∂By/∂t = ∂Ez/∂x, ∂Bz/∂t = ∂Ex/∂y − ∂Ey/∂x. ∂Ex/∂t = ∂Bz/∂y − Jx, ∂Ey/∂t = −∂Bz/∂x − Jy, ∂Ez/∂t = ∂By/∂x − ∂Bx/∂y − Jz. ∇·E = ρ. m a = q(E + v × B).",
+    units: "e = m_e = ε0 = n0 = c = 1, so μ0 = 1 and ω_p = 1. Electron q/m = −1. Skin depth = 1. Three field components and three velocity components.",
+    assumptions:
+      "Nonrelativistic. Fixed ions. Periodic in x and y. No collisions, no gravity, no radiation reaction. A third index is not allocated.",
+    validity: "Vacuum waves obey ω² = c² (kx² + ky²) in the continuum. The Yee root is Ω² = κx² + κy². Faraday preserves a discrete ∇·B.",
+    source:
+      "Maxwell’s equations and the Lorentz force. Yee, IEEE Trans. Antennas Propag. 14, 302 (1966). Griffiths, Introduction to Electrodynamics, ch. 7 and 9.",
+    notClaimed:
+      "Not a general three-dimensional magnetic topology. Not the 1D3V module. Not reconnection, turbulence, a jet, or a spiral.",
+  },
+  {
+    id: "em-pic-2d",
+    title: "Electromagnetic PIC, two dimensions",
+    field: "shared",
+    klass: "SIMULATED",
+    equation:
+      "Yee locations: Ex, By at (i+½, j); Ey, Bx at (i, j+½); Ez, ρ at (i, j); Bz at (i+½, j+½). Esirkepov Jx, Jy. Boris. CFL c Δt sqrt(1/Δx² + 1/Δy²) ≤ 1.",
+    units: "Live grid 32×16, Δt = 0.04, at most 2 steps a frame. Macroparticle mass is area/N. The drawn filament seed is 0.02. The linear check uses 10⁻⁵.",
+    assumptions:
+      "Periodic. Mean charge of a random load is not removed, so Gauss on that load equals the deposited ρ and is preserved rather than projected away. Gyro runs do not deposit current.",
+    validity:
+      "Axial and oblique vacuum modes stay on the Yee phase. Continuum phase error is second order. A cold transverse wave sits nearer the CIC shape root than the fluid Yee root. Uniform B rotates a test electron at second order. A longitudinal oscillation exchanges kinetic and field energy. Loading noise falls about as 1/√N.",
+    source:
+      "Yee (1966). Boris (1970). Esirkepov, Comput. Phys. Commun. 135, 144 (2001). Birdsall and Langdon (1991), ch. 15.",
+    notClaimed:
+      "Not the 1D3V electromagnetic PIC and not the electrostatic PIC. Not an exact energy invariant. Two dimensions do not resolve three-dimensional magnetic topology. The color scale is the frame maximum.",
+  },
+  {
+    id: "filamentation",
+    title: "Cold filamentation",
+    field: "shared",
+    klass: "ESTABLISHED",
+    equation:
+      "ω⁴ − (ω_p² + c² k²) ω² − ω_p² k² v0² = 0. γ² = [sqrt((ω_p² + c² k²)² + 4 ω_p² k² v0²) − (ω_p² + c² k²)] / 2. Small v0: γ = |k| v0 / sqrt(ω_p² + c² k²).",
+    units: "ω_p = c = 1. Two cold beams, density 1/2 each, vz = ±v0. Wave vector along x. Unstable fields By and Ez.",
+    assumptions:
+      "Nonrelativistic cold fluid. Equal counter-streaming beams. Fixed ions. Linear regime. The same quartic also has an oscillating root near sqrt(ω_p² + c² k²).",
+    validity: "At k = 1 and v0 = 0.15 the growing root is 0.105771. The small-v0 formula at v0 = 0.05 is 0.035355 against the full root 0.035344. v0 = 0 is stable.",
+    source:
+      "Derived from the cold Maxwell fluid in the 2D module. Nonrelativistic symmetric-beam limit consistent with Akhiezer et al., Plasma Electrodynamics (1975), and Bret, Gremillet, and Dieckmann, Phys. Plasmas 17, 120501 (2010).",
+    notClaimed:
+      "Not a relativistic Weibel mode and not a three-dimensional magnetic filament. Not a scripted vortex. The early magnetic amplitude is not a pure exponential, because the seed also excites the oscillating root.",
+  },
+  {
+    id: "filament-pic",
+    title: "Filamentation PIC",
+    field: "shared",
+    klass: "SIMULATED",
+    equation: "The 2D3V PIC advance, seeded with the linear By–Ez eigenmode of the cold beams.",
+    units: "Check: v0 = 0.15, k = 1, seed 10⁻⁵, Δt = 0.04, ny = 4, 4 particles per cell, fit of |By cosine| from t = 32 to 46.",
+    assumptions:
+      "Co-located beams on a uniform lattice, so ρ = 0 and the mean Jz = 0 at t = 0. The fit uses the signed cosine, not the rectified mode amplitude.",
+    validity:
+      "At 16, 32, and 48 cells the fitted rates are 0.106665, 0.107309, and 0.107404, each within 2% of 0.105771. A tenfold seed does not change the rate. v0 = 0 does not grow. The rate does not fall monotonically with the grid, so no grid order is claimed.",
+    source: "Same advance as the 2D electromagnetic PIC. The comparison root is the cold-fluid quartic above.",
+    notClaimed:
+      "Not a saturation law. A position jitter of 0.015, with no magnetic seed, reached |By| = 1.688×10⁻³ by t = 48, above the grown 10⁻⁵ seed, and left a Gauss residual of 0.0256 because E was not projected. A jitter of 0.001 reached |By| = 6.84×10⁻⁵, still under that grown seed, with a Gauss residual of 1.71×10⁻³. Stripes in the view are the seeded mode, not an imposed filament.",
   },
 ]
 
