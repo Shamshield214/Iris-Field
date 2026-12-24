@@ -79,6 +79,10 @@ export type Readout = {
   scalar: number
   links: number
   n: number
+  sep: number
+  alignIdeal: number
+  alignRelax: number
+  pair: boolean
 }
 
 export const STORAGE_KEY = "iris-field-v1"

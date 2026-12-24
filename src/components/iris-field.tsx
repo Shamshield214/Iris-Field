@@ -19,7 +19,17 @@ import {
   type Settings,
 } from "@/field/types"
 
-const EMPTY: Readout = { speed: 0, circ: 0, scalar: 0, links: 0, n: DEFAULT_SETTINGS.count }
+const EMPTY: Readout = {
+  speed: 0,
+  circ: 0,
+  scalar: 0,
+  links: 0,
+  n: DEFAULT_SETTINGS.count,
+  sep: 0,
+  alignIdeal: 1,
+  alignRelax: 1,
+  pair: false,
+}
 const MODE_KEY = "iris-field-mode"
 const MODES = [
   { id: "explore", label: "Explore" },
@@ -48,13 +58,28 @@ export function IrisField() {
   const [readout, setReadout] = useState<Readout>(EMPTY)
   const [mode, setMode] = useState<Mode>("explore")
   const [paused, setPaused] = useState(false)
+  const [seed, setSeed] = useState(214)
+  const [layers, setLayers] = useState({ swarm: true, ideal: true, relax: true })
   const settingsRef = useRef(settings)
+  const modeRef = useRef(mode)
+  const layersRef = useRef(layers)
   settingsRef.current = settings
+  modeRef.current = mode
+  layersRef.current = layers
 
   function push(next: Settings) {
     settingsRef.current = next
     simRef.current?.setParams({ ...next, reduced: reducedRef.current })
     setSettings(next)
+  }
+
+  function applyLayers() {
+    const show = modeRef.current === "laboratory"
+    simRef.current?.setLayers({
+      swarm: layersRef.current.swarm,
+      ideal: show && layersRef.current.ideal,
+      relax: show && layersRef.current.relax,
+    })
   }
 
   function patch(partial: Partial<Settings>) {
@@ -85,6 +110,12 @@ export function IrisField() {
   }, [mode, hydrated])
 
   useEffect(() => {
+    applyLayers()
+    // Layers are applied through refs so the canvas loop can be created once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, layers])
+
+  useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
     const apply = () => {
       reducedRef.current = mq.matches
@@ -102,6 +133,8 @@ export function IrisField() {
     const sim = new FieldEngine(canvas)
     simRef.current = sim
     sim.setParams({ ...settingsRef.current, reduced: reducedRef.current })
+    sim.setSeed(214)
+    applyLayers()
     let frame = 0
     let stamp = 0
     const loop = (now: number) => {
@@ -256,8 +289,61 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Speed is mean |v| divided by the short side of the screen. Circ is angular momentum about the center, not a line integral. Pause freezes the step. Step advances one frame. One field runs at a time.
+                Rings are passive tracers, dx/dt = u. Dots are the baseline relaxation, dv/dt = λ(u − v), dx/dt = v. Same seed, same periodic box, same clock. The pointer does not enter this pair. λ is 3.3 on flux and 2.5 on shear.
               </p>
+              <div className="choice-row" role="group" aria-label="Comparison layers">
+                {(
+                  [
+                    ["swarm", "Swarm"],
+                    ["ideal", "Ideal"],
+                    ["relax", "Relax"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="choice"
+                    aria-pressed={layers[id]}
+                    data-active={layers[id]}
+                    onClick={() => setLayers((current) => ({ ...current, [id]: !current[id] }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {readout.pair ? (
+                <dl className="iris-stats">
+                  <div>
+                    <dt>Sep</dt>
+                    <dd>{readout.sep.toFixed(3)}</dd>
+                  </div>
+                  <div>
+                    <dt>Ideal</dt>
+                    <dd>{readout.alignIdeal.toFixed(3)}</dd>
+                  </div>
+                  <div>
+                    <dt>Relax</dt>
+                    <dd>{readout.alignRelax.toFixed(3)}</dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="footnote">
+                  This pair needs a prescribed velocity. Lorentz and memory are force laws, so it stays off.
+                </p>
+              )}
+              <Slider
+                label="Seed"
+                min={1}
+                max={9999}
+                step={1}
+                value={seed}
+                display={String(seed)}
+                onChange={(next) => {
+                  setSeed(next)
+                  simRef.current?.setSeed(next)
+                  simRef.current?.reset()
+                }}
+              />
               <div className="choice-row pause-row">
                 <button
                   type="button"

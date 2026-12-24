@@ -139,6 +139,32 @@ export const REGISTER: RegisterEntry[] = [
     source: "Display and interaction choices.",
     notClaimed: "Not gravity, charge, or a laboratory actuator.",
   },
+  {
+    id: "passive",
+    title: "Passive tracer",
+    field: "shared",
+    klass: "DERIVED",
+    equation: "dx/dt = u(x, t). Heun step. u is the flux or shear field on its own period.",
+    units: "The field’s own coordinates. Flux period 1.6. Shear period 2/1.35.",
+    assumptions:
+      "Same initial positions and the same u as the relaxation twin. Velocity is not an extra state: after each step it is set to u. No pointer and no speed cap.",
+    validity: "A definition of a passive tracer in a prescribed velocity. Heun is order 2 on the steady rotation test. Not defined for Lorentz or memory.",
+    source: "Kinematic definition. The velocity u is the same DERIVED field already on the canvas.",
+    notClaimed: "Not an inertial particle. Not a new force. The live frame step is not the fixed-step benchmark.",
+  },
+  {
+    id: "relax-pair",
+    title: "Relaxation twin",
+    field: "shared",
+    klass: "SIMULATED",
+    equation: "dv/dt = λ (u − v), dx/dt = v. λ = 3.3 (flux) or 2.5 (shear). Canvas split: exact exponential in v with u frozen, then x += v Δt.",
+    units: "Same box and clock as the passive tracer. v starts equal to u.",
+    assumptions: "Only the evolution rule changes. The periodic box is the period of u, not the pixel screen.",
+    validity:
+      "On a uniform field with v(0) = u the twin does not separate. From rest on a uniform field the position error is first order. On the time-dependent flux field the paths separate.",
+    source: "This is the baseline flux and shear update, without the pixel scale, cap, or pointer.",
+    notClaimed: "λ is not a measured inertial time. Not Newtonian mass. Not coupled to the passive tracer.",
+  },
 ]
 
 export function entriesFor(field: FieldId) {

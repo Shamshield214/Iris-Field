@@ -37,6 +37,10 @@ Measured on this baseline, 9×9 samples at t = 0, 1.7, 4.2: flux \|∇·v\| max 
 
 Scientific reference: Project Michael research package 1.4, Iris Scientific Atlas. Iris is a name, not a force.
 
+## Comparison
+
+Laboratory can show two extra populations on Flux and Shear. Rings are passive tracers, `dx/dt = u`. Dots use the baseline relaxation, `dv/dt = λ(u − v)`. They share a seed, a periodic box, and the clock. The pointer is not part of that pair. Lorentz and memory leave the pair off. Numbers from the fixed-step checks are in `CHANGELOG.md`. The live separation uses the frame step.
+
 ## Known limits
 
-Screen units, not SI. Two dimensions. No reproducible seed yet. No second physical module. Pause does not make the integration symplectic. Circulation on screen is not a line integral and not helicity.
+Screen units for the swarm, not SI. Two dimensions. The comparison box is the period of the prescribed velocity, not the pixel screen. No gravity, waves, or plasma. Pause does not make the integration symplectic. Circulation on screen is not a line integral and not helicity.

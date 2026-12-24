@@ -1,4 +1,18 @@
 import { lorentzPush, memoryStep } from "@/field/dynamics"
+import {
+  FIELD_PERIOD,
+  RELAX_RATE,
+  alignment,
+  clonePhases,
+  fluxField,
+  seededPair,
+  shearField,
+  stepIdeal,
+  stepRelax,
+  toroidal,
+  type FieldFn,
+  type Phase,
+} from "@/field/compare"
 import { fluxFlow, lorentzField, shearFlow, type Sample } from "@/field/flows"
 import {
   backgroundMeta,
@@ -20,7 +34,17 @@ type Eddy = { x: number; y: number; strength: number; R: number; age: number; tt
 type Ring = { x: number; y: number; age: number; ttl: number }
 type Spark = { x: number; y: number; vx: number; vy: number; life: number; hue: number }
 
-const EMPTY_READOUT: Readout = { speed: 0, circ: 0, scalar: 0, links: 0, n: 0 }
+const EMPTY_READOUT: Readout = {
+  speed: 0,
+  circ: 0,
+  scalar: 0,
+  links: 0,
+  n: 0,
+  sep: 0,
+  alignIdeal: 1,
+  alignRelax: 1,
+  pair: false,
+}
 
 export class FieldEngine {
   private canvas: HTMLCanvasElement
@@ -70,6 +94,20 @@ export class FieldEngine {
   private my = new Float32Array(CAP)
   private hue = new Float32Array(CAP)
   private q = new Float32Array(CAP)
+  private pairIdeal: Phase[] = []
+  private pairRelax: Phase[] = []
+  private pairField: FieldFn | null = null
+  private pairBox = 1
+  private pairLambda = 1
+  private pairSeed = 214
+  private pairCount = 36
+  private showSwarm = true
+  private showIdeal = false
+  private showRelax = false
+  private pairSep = 0
+  private pairAlignI = 1
+  private pairAlignR = 1
+  private pairOn = false
   private speedSum = 0
   private circSum = 0
   private scalarSum = 0
@@ -84,11 +122,13 @@ export class FieldEngine {
     this.applyBackground()
     this.resize()
     this.setCount(this.params.count)
+    this.initPair()
   }
 
   setParams(next: Runtime) {
     const prev = this.params.background
     const prevCount = this.params.count
+    const prevField = this.params.field
     this.params = { ...next }
     if (next.background !== prev) {
       this.applyBackground()
@@ -96,6 +136,18 @@ export class FieldEngine {
       this.colorKey = null
     }
     if (next.count !== prevCount) this.setCount(next.count)
+    if (next.field !== prevField) this.initPair()
+  }
+
+  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean }) {
+    this.showSwarm = layers.swarm
+    this.showIdeal = layers.ideal
+    this.showRelax = layers.relax
+  }
+
+  setSeed(seed: number) {
+    this.pairSeed = Math.max(1, Math.round(seed))
+    this.initPair()
   }
 
   resize() {
@@ -173,6 +225,7 @@ export class FieldEngine {
     this.rings.length = 0
     for (const s of this.sparks) s.life = 0
     for (let i = 0; i < this.count; i++) this.spawn(i)
+    this.initPair()
     this.paintClear(1)
   }
 
@@ -194,10 +247,12 @@ export class FieldEngine {
     this.once = false
     const dt = this.last === 0 ? 0.016 : Math.min(0.033, (now - this.last) / 1000)
     this.last = now
-    this.time += this.params.reduced ? dt * 0.35 : dt
+    const clock = this.params.reduced ? dt * 0.35 : dt
+    this.time += clock
     this.decayPointer(dt)
     this.decayEddies(dt)
     this.integrate(dt)
+    this.advancePair(clock)
     this.buildLinks()
     this.draw(dt)
     this.readout = {
@@ -206,6 +261,10 @@ export class FieldEngine {
       circ: this.count ? this.circSum / (this.count * this.short * this.short * 0.08) : 0,
       scalar: this.count ? this.scalarSum / this.count : 0,
       links: this.linkCount,
+      sep: this.pairSep,
+      alignIdeal: this.pairAlignI,
+      alignRelax: this.pairAlignR,
+      pair: this.pairOn,
     }
     return this.readout
   }
@@ -252,6 +311,60 @@ export class FieldEngine {
       for (let i = this.count; i < next; i++) this.spawn(i)
     }
     this.count = next
+  }
+
+  private initPair() {
+    const field = this.params.field
+    if (field !== "flux" && field !== "shear") {
+      this.pairOn = false
+      this.pairField = null
+      this.pairIdeal = []
+      this.pairRelax = []
+      this.pairSep = 0
+      this.pairAlignI = 1
+      this.pairAlignR = 1
+      return
+    }
+    this.pairOn = true
+    this.pairField = field === "flux" ? fluxField : shearField
+    this.pairBox = FIELD_PERIOD[field]
+    this.pairLambda = RELAX_RATE[field]
+    const start = seededPair(this.pairCount, this.pairSeed, this.pairBox, this.pairField, this.time)
+    this.pairIdeal = start
+    this.pairRelax = clonePhases(start)
+    this.pairSep = 0
+    this.pairAlignI = 1
+    this.pairAlignR = 1
+  }
+
+  private advancePair(dt: number) {
+    if (!this.pairField || !this.pairOn || dt <= 0) return
+    const t = this.time - dt
+    let sum = 0
+    let alignI = 0
+    let alignR = 0
+    const n = this.pairIdeal.length
+    for (let i = 0; i < n; i++) {
+      this.pairIdeal[i] = stepIdeal(this.pairField, this.pairIdeal[i], t, dt, this.pairBox)
+      this.pairRelax[i] = stepRelax(
+        this.pairField,
+        this.pairRelax[i],
+        t,
+        dt,
+        this.pairLambda,
+        this.pairBox,
+      )
+      const ideal = this.pairIdeal[i]
+      const relax = this.pairRelax[i]
+      sum += toroidal(ideal.x, ideal.y, relax.x, relax.y, this.pairBox)
+      const ui = this.pairField(ideal.x, ideal.y, this.time)
+      const ur = this.pairField(relax.x, relax.y, this.time)
+      alignI += alignment(ideal.vx, ideal.vy, ui.x, ui.y)
+      alignR += alignment(relax.vx, relax.vy, ur.x, ur.y)
+    }
+    this.pairSep = n ? sum / n : 0
+    this.pairAlignI = n ? alignI / n : 1
+    this.pairAlignR = n ? alignR / n : 1
   }
 
   private sampleInto(px: number, py: number, field: FieldId) {
@@ -527,12 +640,40 @@ export class FieldEngine {
     ctx.fillStyle = `rgba(${this.rgb.r},${this.rgb.g},${this.rgb.b},${fade})`
     ctx.fillRect(0, 0, this.w, this.h)
     this.drawVignette()
-    this.drawLinks()
-    this.drawParticles()
+    if (this.showSwarm) {
+      this.drawLinks()
+      this.drawParticles()
+    }
+    this.drawPair()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
     ctx.globalCompositeOperation = "source-over"
+  }
+
+  private drawPair() {
+    if (!this.pairOn || (!this.showIdeal && !this.showRelax)) return
+    const ctx = this.ctx
+    const length = this.pairBox
+    const idealStroke = this.light ? "rgba(15, 110, 98, 0.95)" : "rgba(235, 226, 212, 0.95)"
+    const relaxFill = this.light ? "rgba(138, 69, 24, 0.95)" : "rgba(224, 163, 106, 0.95)"
+    ctx.lineWidth = 1.25
+    for (let i = 0; i < this.pairIdeal.length; i++) {
+      if (this.showRelax) {
+        const p = this.pairRelax[i]
+        ctx.fillStyle = relaxFill
+        ctx.beginPath()
+        ctx.arc((p.x / length) * this.w, (p.y / length) * this.h, 2.5, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      if (this.showIdeal) {
+        const p = this.pairIdeal[i]
+        ctx.strokeStyle = idealStroke
+        ctx.beginPath()
+        ctx.arc((p.x / length) * this.w, (p.y / length) * this.h, 4.4, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+    }
   }
 
   private fadeAlpha() {
