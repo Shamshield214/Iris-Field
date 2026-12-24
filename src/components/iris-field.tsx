@@ -34,6 +34,11 @@ const EMPTY: Readout = {
   wave: false,
   waveErr: 0,
   pair: false,
+  backlog: 0,
+  chargeK: 0,
+  chargeW: 0,
+  chargeGap: 0,
+  chargeAlign: 0,
 }
 const MODE_KEY = "iris-field-mode"
 const MODES = [
@@ -65,7 +70,13 @@ export function IrisField() {
   const [paused, setPaused] = useState(false)
   const [seed, setSeed] = useState(214)
   const [lambda, setLambda] = useState(3.3)
-  const [layers, setLayers] = useState({ swarm: true, ideal: true, relax: true, wave: false })
+  const [layers, setLayers] = useState({
+    swarm: true,
+    ideal: true,
+    relax: true,
+    wave: false,
+    charges: false,
+  })
   const settingsRef = useRef(settings)
   const modeRef = useRef(mode)
   const layersRef = useRef(layers)
@@ -86,6 +97,7 @@ export function IrisField() {
       ideal: show && layersRef.current.ideal,
       relax: show && layersRef.current.relax,
       wave: show && layersRef.current.wave,
+      charges: show && layersRef.current.charges,
     })
   }
 
@@ -303,7 +315,7 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave along the bottom is a separate string. It does not push the particles.
+                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave and the charges are separate clocks. Neither one pushes the swarm.
               </p>
               <div className="choice-row" role="group" aria-label="Comparison layers">
                 {(
@@ -312,6 +324,7 @@ export function IrisField() {
                     ["ideal", "Ideal"],
                     ["relax", "Relax"],
                     ["wave", "Wave"],
+                    ["charges", "Charges"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -331,6 +344,16 @@ export function IrisField() {
                   Wave L2 against cos(x) cos(t) is {readout.waveErr.toExponential(2)}. The string is not coupled to the particles.
                 </p>
               ) : null}
+              {layers.charges ? (
+                <p className="footnote">
+                  Prescribed plane wave, a0 = 0.02. Boris push. v is the half-step. K {readout.chargeK.toExponential(2)}, electric work{" "}
+                  {readout.chargeW.toExponential(2)}, residual {readout.chargeGap.toExponential(2)}, alignment{" "}
+                  {readout.chargeAlign.toFixed(2)}. Copper curve is Ey/E0. Ticks are velocity. The vertical scale is a view. The particles do not source the field.
+                </p>
+              ) : null}
+              <p className="footnote">
+                Clock backlog {readout.backlog.toFixed(4)}. That is time still waiting after a frame hit the step cap. It is not discarded.
+              </p>
               {readout.pair ? (
                 <>
                   <dl className="iris-stats">
@@ -498,7 +521,7 @@ export function IrisField() {
           {mode === "atlas" ? (
             <div className="atlas">
               <p className="footnote">
-                Iris is the name of the reference, not a force. Classes are not promoted. Baseline canvas, before any new physical module.
+                Iris is the name of the reference, not a force. Classes are not promoted. A new module stays in its own class and does not rewrite the canvas.
               </p>
               {entriesFor(settings.field).map((entry) => (
                 <article key={entry.id} className="atlas-entry">

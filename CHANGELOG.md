@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.0 — prescribed plane wave and a Boris charge layer
+
+The swarm, the tracer pair, and the string are unchanged. Charges are a fifth Laboratory layer. They sample a vacuum wave. They do not source it, and they do not push the other layers.
+
+Normalization: c = 1, ω = 1, m = 1, q = +1 in the view, E0 = 0.02 so a0 = |q| E0 / (m ω c) = 0.02. The wave is E = E0 cos(kx − ωt) ŷ and B = (E0/c) cos(kx − ωt) ẑ, with k = ω/c. The push is the nonrelativistic Boris leapfrog. Velocity sits on the half-step. The start is v(−Δt/2) = v(0) − a(0) Δt/2. The live step is 1/32, at most 4 steps a frame. The copper curve is Ey/E0. Particle y and the velocity ticks are magnified for the view. That gain is not a change of units.
+
+The magnetic field does no work. The recorded electric work of a step is q ((v_before + v_after)/2) · E Δt, with E frozen at the start of the step. The residual is |K − K0 − W|.
+
+Executed `node --experimental-strip-types --test` on the five field files: 29 passed, 0 failed. The new file is `src/field/plane-wave.test.ts`. The older checks still pass, including the backlog check.
+
+Measured:
+
+- Vacuum sample. Bz = Ey/c. A one-sided Faraday residual stays under 10⁻⁶. A centered Ampere residual, c = 1 and no current, stays under 10⁻⁵.
+- Uniform B = 1, v⊥ = 0.1, one gyroperiod. Position error at 32, 64, 128, 256 steps: 2.017×10⁻³, 5.045×10⁻⁴, 1.262×10⁻⁴, 3.154×10⁻⁵. Order 1.9997. Largest |ΔK| on a step 1.73×10⁻¹⁸.
+- Uniform E = 0.2, T = 1, Δt = 1/64. x = 0.09999999999999985 against ½ a T² = 0.1. Leapfrog work equals ΔK at 0.0196875. The synchronized kinetic energy ½ m (a T)² equals q E x at 0.020000.
+- Crossed fields, E = 0.05 x̂, B = 1 ẑ, q = −2, m = 3, T = 2. Drift is (0, −E/B). y = −0.09999999999999924 against −0.1. Work 8.67×10⁻¹⁹ and ΔK = 0. Position error stays under 10⁻¹⁵ at every tried step. It does not tighten further. It is already roundoff.
+- Weak wave, a0 = 0.02, one period. |vy − (E0/ω) sin(ωt)| at the half-step: 1.251×10⁻⁵, 1.255×10⁻⁵, 1.257×10⁻⁵, 1.257×10⁻⁵ for 64, 128, 256, 512 steps. It does not fall with Δt. Halving a0 to 0.01 cuts that gap to 1.570×10⁻⁶. Energy residual stays near 10⁻¹⁹. The gap is the magnetic correction, not a timestep error.
+- Same wave against a Boris run at Δt = 1/1024, T = 1, same second-order start. Position error at 64, 128, 256 steps: 1.868×10⁻⁷, 4.615×10⁻⁸, 1.099×10⁻⁸. Order 2.017.
+
+Clock backlog is the largest accumulator that still holds at least one unspent step after the frame cap (pair 4, string 6, charges 4). A push of 10/128 with a cap of 4 leaves time at 4/128 and the accumulator at 6/128. Laboratory prints that remainder. It is not discarded. A frame that stays over the cap is not caught up.
+
+Not in this release: gravity, radiation reaction, a relativistic push, and any current or charge density back into Maxwell’s equations.
+
 ## 1.3.0 — fixed pair clock and a separate wave
 
 The swarm still follows the frame. The tracer pair does not.

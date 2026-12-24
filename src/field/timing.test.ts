@@ -63,6 +63,14 @@ test("different render schedules finish on the same seeded state", () => {
   assert.equal(paused.acc, PAIR_DT / 2)
 })
 
+test("a capped frame keeps unused time as backlog", () => {
+  const box = FIELD_PERIOD.flux
+  const clock = startClock(seededPair(1, 1, box, fluxField, 0))
+  pushClock(clock, PAIR_DT * 10, fluxField, RELAX_RATE.flux, box, PAIR_DT, 4)
+  assert.equal(clock.time, PAIR_DT * 4)
+  assert.ok(Math.abs(clock.acc - PAIR_DT * 6) < 1e-12)
+})
+
 test("series records separation, alignment and slip", () => {
   const box = FIELD_PERIOD.flux
   const start = seededPair(8, 214, box, fluxField, 0)

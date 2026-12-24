@@ -88,6 +88,11 @@ export type Readout = {
   wave: boolean
   waveErr: number
   pair: boolean
+  backlog: number
+  chargeK: number
+  chargeW: number
+  chargeGap: number
+  chargeAlign: number
 }
 
 export const STORAGE_KEY = "iris-field-v1"

@@ -16,6 +16,15 @@ import {
   type Phase,
 } from "@/field/compare"
 import { createStandingWave, stepWave, waveDt, waveError, type WaveState } from "@/field/wave"
+import {
+  CHARGE_DT,
+  CHARGE_E0,
+  boris,
+  electricWork,
+  kinetic,
+  planeWave,
+  type Charge,
+} from "@/field/plane-wave"
 import { fluxFlow, lorentzField, shearFlow, type Sample } from "@/field/flows"
 import {
   backgroundMeta,
@@ -52,6 +61,11 @@ const EMPTY_READOUT: Readout = {
   wave: false,
   waveErr: 0,
   pair: false,
+  backlog: 0,
+  chargeK: 0,
+  chargeW: 0,
+  chargeGap: 0,
+  chargeAlign: 0,
 }
 
 export class FieldEngine {
@@ -125,6 +139,16 @@ export class FieldEngine {
   private wave: WaveState = createStandingWave()
   private waveAcc = 0
   private waveErr = 0
+  private showCharges = false
+  private charges: Charge[] = []
+  private chargeAcc = 0
+  private chargeTime = 0
+  private chargeWork = 0
+  private chargeK0 = 0
+  private chargeK = 0
+  private chargeGap = 0
+  private chargeAlign = 0
+  private backlog = 0
   private pairOn = false
   private speedSum = 0
   private circSum = 0
@@ -141,6 +165,7 @@ export class FieldEngine {
     this.resize()
     this.setCount(this.params.count)
     this.initPair()
+    this.initCharges()
   }
 
   setParams(next: Runtime) {
@@ -157,11 +182,12 @@ export class FieldEngine {
     if (next.field !== prevField) this.initPair()
   }
 
-  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean; wave: boolean }) {
+  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean; wave: boolean; charges: boolean }) {
     this.showSwarm = layers.swarm
     this.showIdeal = layers.ideal
     this.showRelax = layers.relax
     this.showWave = layers.wave
+    this.showCharges = layers.charges
   }
 
   setRelax(lambda: number) {
@@ -257,6 +283,7 @@ export class FieldEngine {
     this.waveAcc = 0
     this.waveErr = 0
     this.initPair()
+    this.initCharges()
     this.paintClear(1)
   }
 
@@ -290,6 +317,7 @@ export class FieldEngine {
       this.integrate(PAIR_DT)
       this.stepPairFixed()
       this.accumulateWave(PAIR_DT)
+      this.accumulateCharges(PAIR_DT)
     } else {
       const clock = this.params.reduced ? dt * 0.35 : dt
       this.time += clock
@@ -298,6 +326,7 @@ export class FieldEngine {
       this.integrate(dt)
       this.accumulatePair(clock)
       this.accumulateWave(clock)
+      this.accumulateCharges(clock)
     }
     this.buildLinks()
     this.draw(dt)
@@ -316,6 +345,11 @@ export class FieldEngine {
       wave: this.showWave,
       waveErr: this.waveErr,
       pair: this.pairOn,
+      backlog: this.backlogSeconds(),
+      chargeK: this.chargeK,
+      chargeW: this.chargeWork,
+      chargeGap: this.chargeGap,
+      chargeAlign: this.chargeAlign,
     }
     return this.readout
   }
@@ -445,6 +479,81 @@ export class FieldEngine {
     this.waveAcc = taken.acc
     for (let n = 0; n < taken.steps; n++) stepWave(this.wave, dt)
     if (taken.steps > 0) this.waveErr = waveError(this.wave)
+  }
+
+  private initCharges() {
+    const count = 5
+    const span = Math.PI * 2
+    this.charges = []
+    this.chargeTime = 0
+    this.chargeAcc = 0
+    this.chargeWork = 0
+    let initial = 0
+    for (let i = 0; i < count; i++) {
+      const x = ((i + 0.5) * span) / count
+      const wave = planeWave(x, 0, CHARGE_E0)
+      this.charges.push({
+        x,
+        y: 0,
+        z: 0,
+        vx: -wave.e.x * CHARGE_DT * 0.5,
+        vy: -wave.e.y * CHARGE_DT * 0.5,
+        vz: -wave.e.z * CHARGE_DT * 0.5,
+        q: 1,
+        m: 1,
+      })
+      initial += kinetic(this.charges[i])
+    }
+    this.chargeK0 = initial
+    this.noteCharges()
+  }
+
+  private noteCharges() {
+    let energy = 0
+    let align = 0
+    let aligned = 0
+    for (const particle of this.charges) {
+      energy += kinetic(particle)
+      const wave = planeWave(particle.x, this.chargeTime, CHARGE_E0)
+      const v = Math.hypot(particle.vx, particle.vy, particle.vz)
+      const e = Math.hypot(wave.e.x, wave.e.y, wave.e.z)
+      if (v > 1e-8 && e > 1e-8) {
+        align += (particle.vx * wave.e.x + particle.vy * wave.e.y + particle.vz * wave.e.z) / (v * e)
+        aligned += 1
+      }
+    }
+    this.chargeK = energy
+    this.chargeAlign = aligned ? align / aligned : 0
+    this.chargeGap = Math.abs(energy - this.chargeK0 - this.chargeWork)
+  }
+
+  private stepCharges() {
+    let work = 0
+    for (let i = 0; i < this.charges.length; i++) {
+      const particle = this.charges[i]
+      const wave = planeWave(particle.x, this.chargeTime, CHARGE_E0)
+      const next = boris(particle, wave.e, wave.b, CHARGE_DT)
+      work += electricWork(particle, next, wave.e, CHARGE_DT)
+      this.charges[i] = next
+    }
+    this.chargeWork += work
+    this.chargeTime += CHARGE_DT
+    this.noteCharges()
+  }
+
+  private accumulateCharges(frameDt: number) {
+    const taken = takeSteps(this.chargeAcc, frameDt, CHARGE_DT, 4)
+    this.chargeAcc = taken.acc
+    for (let n = 0; n < taken.steps; n++) this.stepCharges()
+  }
+
+  private backlogSeconds() {
+    let waiting = 0
+    if (this.pairClock && this.pairClock.acc + 1e-12 >= PAIR_DT) waiting = Math.max(waiting, this.pairClock.acc)
+    const waveStep = waveDt(this.wave.phi.length)
+    if (this.waveAcc + 1e-12 >= waveStep) waiting = Math.max(waiting, this.waveAcc)
+    if (this.chargeAcc + 1e-12 >= CHARGE_DT) waiting = Math.max(waiting, this.chargeAcc)
+    return waiting
   }
 
   private sampleInto(px: number, py: number, field: FieldId) {
@@ -726,6 +835,7 @@ export class FieldEngine {
     }
     this.drawPair()
     this.drawWave()
+    this.drawCharges()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
@@ -774,6 +884,41 @@ export class FieldEngine {
     ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.9)" : "rgba(86, 214, 190, 0.85)"
     ctx.lineWidth = 1.5
     ctx.stroke()
+  }
+
+  private drawCharges() {
+    if (!this.showCharges) return
+    const ctx = this.ctx
+    const span = Math.PI * 2
+    const mid = this.h * 0.62
+    const gain = this.short * 6
+    ctx.beginPath()
+    const samples = 96
+    for (let i = 0; i < samples; i++) {
+      const x = (i / (samples - 1)) * span
+      const wave = planeWave(x, this.chargeTime, CHARGE_E0)
+      const sx = (x / span) * this.w
+      const sy = mid - (wave.e.y / CHARGE_E0) * this.short * 0.06
+      if (i === 0) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.strokeStyle = this.light ? "rgba(138, 69, 24, 0.85)" : "rgba(224, 163, 106, 0.8)"
+    ctx.lineWidth = 1.25
+    ctx.stroke()
+    for (const particle of this.charges) {
+      const wrapped = ((particle.x % span) + span) % span
+      const sx = (wrapped / span) * this.w
+      const sy = mid - particle.y * gain
+      ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.9)" : "rgba(235, 226, 212, 0.92)"
+      ctx.beginPath()
+      ctx.moveTo(sx, sy)
+      ctx.lineTo(sx + particle.vx * gain * 0.35, sy - particle.vy * gain * 0.35)
+      ctx.stroke()
+      ctx.fillStyle = ctx.strokeStyle
+      ctx.beginPath()
+      ctx.arc(sx, sy, 2.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
   }
 
   private fadeAlpha() {
