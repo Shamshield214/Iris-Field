@@ -93,6 +93,14 @@ export type Readout = {
   chargeW: number
   chargeGap: number
   chargeAlign: number
+  pic: boolean
+  picK: number
+  picW: number
+  picErr: number
+  picGauss: number
+  picNeut: number
+  picSep: number
+  picSeries: number[]
 }
 
 export const STORAGE_KEY = "iris-field-v1"

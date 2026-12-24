@@ -17,6 +17,16 @@ import {
 } from "@/field/compare"
 import { createStandingWave, stepWave, waveDt, waveError, type WaveState } from "@/field/wave"
 import {
+  PIC_DT,
+  cloneFrozen,
+  createPic,
+  energyError,
+  meanSeparation,
+  stepPic,
+  type PicKind,
+  type PicState,
+} from "@/field/pic"
+import {
   CHARGE_DT,
   CHARGE_E0,
   boris,
@@ -66,6 +76,14 @@ const EMPTY_READOUT: Readout = {
   chargeW: 0,
   chargeGap: 0,
   chargeAlign: 0,
+  pic: false,
+  picK: 0,
+  picW: 0,
+  picErr: 0,
+  picGauss: 0,
+  picNeut: 0,
+  picSep: 0,
+  picSeries: [],
 }
 
 export class FieldEngine {
@@ -149,6 +167,14 @@ export class FieldEngine {
   private chargeGap = 0
   private chargeAlign = 0
   private backlog = 0
+  private showPic = false
+  private picCase: PicKind = "oscillation"
+  private pic: PicState | null = null
+  private picTwin: PicState | null = null
+  private picAcc = 0
+  private picSep = 0
+  private picSeries: number[] = []
+  private picSeriesNext = 0.25
   private pairOn = false
   private speedSum = 0
   private circSum = 0
@@ -166,6 +192,7 @@ export class FieldEngine {
     this.setCount(this.params.count)
     this.initPair()
     this.initCharges()
+    this.initPic()
   }
 
   setParams(next: Runtime) {
@@ -182,12 +209,20 @@ export class FieldEngine {
     if (next.field !== prevField) this.initPair()
   }
 
-  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean; wave: boolean; charges: boolean }) {
+  setLayers(layers: {
+    swarm: boolean
+    ideal: boolean
+    relax: boolean
+    wave: boolean
+    charges: boolean
+    pic: boolean
+  }) {
     this.showSwarm = layers.swarm
     this.showIdeal = layers.ideal
     this.showRelax = layers.relax
     this.showWave = layers.wave
     this.showCharges = layers.charges
+    this.showPic = layers.pic
   }
 
   setRelax(lambda: number) {
@@ -202,6 +237,12 @@ export class FieldEngine {
   setSeed(seed: number) {
     this.pairSeed = Math.max(1, Math.round(seed))
     this.initPair()
+  }
+
+  setPicCase(kind: PicKind) {
+    if (kind !== "equilibrium" && kind !== "oscillation" && kind !== "twostream") return
+    this.picCase = kind
+    this.initPic()
   }
 
   resize() {
@@ -284,6 +325,7 @@ export class FieldEngine {
     this.waveErr = 0
     this.initPair()
     this.initCharges()
+    this.initPic()
     this.paintClear(1)
   }
 
@@ -318,6 +360,7 @@ export class FieldEngine {
       this.stepPairFixed()
       this.accumulateWave(PAIR_DT)
       this.accumulateCharges(PAIR_DT)
+      this.accumulatePic(PAIR_DT)
     } else {
       const clock = this.params.reduced ? dt * 0.35 : dt
       this.time += clock
@@ -327,6 +370,7 @@ export class FieldEngine {
       this.accumulatePair(clock)
       this.accumulateWave(clock)
       this.accumulateCharges(clock)
+      this.accumulatePic(clock)
     }
     this.buildLinks()
     this.draw(dt)
@@ -350,6 +394,14 @@ export class FieldEngine {
       chargeW: this.chargeWork,
       chargeGap: this.chargeGap,
       chargeAlign: this.chargeAlign,
+      pic: this.showPic,
+      picK: this.pic?.kinetic ?? 0,
+      picW: this.pic?.field ?? 0,
+      picErr: this.pic ? energyError(this.pic) : 0,
+      picGauss: this.pic?.gauss ?? 0,
+      picNeut: this.pic?.neutrality ?? 0,
+      picSep: this.picSep,
+      picSeries: this.picSeries,
     }
     return this.readout
   }
@@ -547,12 +599,49 @@ export class FieldEngine {
     for (let n = 0; n < taken.steps; n++) this.stepCharges()
   }
 
+  private initPic() {
+    const spec =
+      this.picCase === "twostream"
+        ? { ng: 64, ppc: 16, dt: PIC_DT, amplitude: 0.01 }
+        : this.picCase === "oscillation"
+          ? { ng: 64, ppc: 12, dt: PIC_DT, amplitude: 0.05 }
+          : { ng: 64, ppc: 8, dt: PIC_DT }
+    this.pic = createPic(this.picCase, spec)
+    this.picTwin = cloneFrozen(this.pic)
+    this.picAcc = 0
+    this.picSep = 0
+    this.picSeries = [this.pic.field]
+    this.picSeriesNext = 0.25
+  }
+
+  private notePic() {
+    if (!this.pic || !this.picTwin) return
+    this.picSep = meanSeparation(this.pic, this.picTwin)
+    if (this.pic.time + 1e-12 >= this.picSeriesNext) {
+      this.picSeries.push(this.pic.field)
+      if (this.picSeries.length > 64) this.picSeries.shift()
+      this.picSeriesNext += 0.25
+    }
+  }
+
+  private accumulatePic(frameDt: number) {
+    if (!this.showPic || !this.pic || !this.picTwin) return
+    const taken = takeSteps(this.picAcc, frameDt, PIC_DT, 4)
+    this.picAcc = taken.acc
+    for (let n = 0; n < taken.steps; n++) {
+      stepPic(this.pic, PIC_DT)
+      stepPic(this.picTwin, PIC_DT)
+    }
+    if (taken.steps > 0) this.notePic()
+  }
+
   private backlogSeconds() {
     let waiting = 0
     if (this.pairClock && this.pairClock.acc + 1e-12 >= PAIR_DT) waiting = Math.max(waiting, this.pairClock.acc)
     const waveStep = waveDt(this.wave.phi.length)
     if (this.waveAcc + 1e-12 >= waveStep) waiting = Math.max(waiting, this.waveAcc)
     if (this.chargeAcc + 1e-12 >= CHARGE_DT) waiting = Math.max(waiting, this.chargeAcc)
+    if (this.picAcc + 1e-12 >= PIC_DT) waiting = Math.max(waiting, this.picAcc)
     return waiting
   }
 
@@ -836,6 +925,7 @@ export class FieldEngine {
     this.drawPair()
     this.drawWave()
     this.drawCharges()
+    this.drawPic()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
@@ -917,6 +1007,55 @@ export class FieldEngine {
       ctx.fillStyle = ctx.strokeStyle
       ctx.beginPath()
       ctx.arc(sx, sy, 2.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  private drawPic() {
+    if (!this.showPic || !this.pic || !this.picTwin) return
+    const ctx = this.ctx
+    const pic = this.pic
+    const mid = this.h * 0.36
+    const vGain = pic.kind === "twostream" ? this.short * 0.2 : this.short * 2.2
+    const eGain = pic.kind === "twostream" ? this.short * 0.7 : this.short * 1.1
+    const ng = pic.ng
+    ctx.beginPath()
+    for (let j = 0; j < ng; j++) {
+      const sx = (j / (ng - 1)) * this.w
+      const sy = mid - pic.eNode[j] * eGain
+      if (j === 0) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.strokeStyle = this.light ? "rgba(138, 69, 24, 0.9)" : "rgba(224, 163, 106, 0.88)"
+    ctx.lineWidth = 1.25
+    ctx.stroke()
+    ctx.beginPath()
+    for (let j = 0; j < ng; j++) {
+      const sx = (j / (ng - 1)) * this.w
+      const sy = mid - pic.rho[j] * eGain
+      if (j === 0) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.5)" : "rgba(86, 214, 190, 0.45)"
+    ctx.lineWidth = 1
+    ctx.stroke()
+    const ring = this.light ? "rgba(15, 110, 98, 0.8)" : "rgba(86, 214, 190, 0.75)"
+    const dot = this.light ? "rgba(42, 32, 24, 0.92)" : "rgba(235, 226, 212, 0.92)"
+    ctx.strokeStyle = ring
+    ctx.lineWidth = 1
+    for (let p = 0; p < this.picTwin.x.length; p += 2) {
+      const sx = (this.picTwin.x[p] / pic.L) * this.w
+      const sy = mid - this.picTwin.v[p] * vGain
+      ctx.beginPath()
+      ctx.arc(sx, sy, 2.5, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.fillStyle = dot
+    for (let p = 0; p < pic.x.length; p++) {
+      const sx = (pic.x[p] / pic.L) * this.w
+      const sy = mid - pic.v[p] * vGain
+      ctx.beginPath()
+      ctx.arc(sx, sy, 1.6, 0, Math.PI * 2)
       ctx.fill()
     }
   }

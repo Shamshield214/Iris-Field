@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.5.0 — electrostatic particle-in-cell
+
+The swarm, the tracer pair, the string, and the vacuum-wave charges are unchanged. PIC is a separate Laboratory layer.
+
+Electrons and a fixed ion background on a periodic line. Normalization: e = m_e = ε0 = n_0 = 1, so ω_p = 1 and the electron q/m = −1. Poisson is ∂E/∂x = n_i − n_e. The push is leapfrog. Deposit and gather are cloud-in-cell. The field solve is the three-point Laplacian, K = 2 sin(k Δx/2)/Δx, by FFT. Mean charge is removed so the periodic problem has a solution. Dots advance in the updated field. Rings advance in the field frozen at t = 0. That is the feedback comparison. It is not a second species, and it is not Maxwell.
+
+Executed `node --experimental-strip-types --test` on the six field files: 42 passed, 0 failed. The new file is `src/field/pic.test.ts`. The previous 29 checks still pass.
+
+Measured:
+
+- Continuum Poisson, ρ = cos(x) on a 2π box. Node-centered E against sin(x)/x. Errors 1.288×10⁻², 3.215×10⁻³, 8.033×10⁻⁴, 2.008×10⁻⁴ at 16, 32, 64, 128 cells. Order 2.001. The three-point Gauss residual stays under 10⁻¹⁰.
+- Quiet cold equilibrium, 32 cells, 8 particles per cell, T = 5. Positions move by at most 4×10⁻¹⁶. |E| max 6×10⁻¹⁷. Gauss residual 4×10⁻³¹. Neutrality 7×10⁻¹⁸.
+- Drifting neutral beam, v = 0.3, T = 1.6. Position and velocity error under 10⁻¹⁴. |E| under 4×10⁻¹⁵.
+- Uniform acceleration leapfrog matches ½ a T². A pure harmonic oscillator at Δt = 0.1 has frequency 1.000417 against the leapfrog formula (2/Δt) arcsin(ω Δt/2).
+- Cold plasma oscillation, displacement 0.01, one mode in the box. Initial |E| mode 0.009996. With 128 cells and Δt = 0.02 the frequency is 0.999717. Neutrality stays under 10⁻¹⁷ and the Gauss residual under 10⁻¹³.
+- Same run, Δt = 0.2, 0.1, 0.05, 0.025. Measured frequencies 1.001367, 1.000117, 0.999804, 0.999726. Each sits within 6×10⁻⁴ of the leapfrog frequency of ω_p = 1. The leftover is the grid, not a failure of the time step. Refining Δt alone does not send the error to zero while the grid is held fixed.
+- Grid at Δt = 0.02. Frequency error against 1: 1.919×10⁻², 4.794×10⁻³, 1.183×10⁻³, 2.833×10⁻⁴ at 16, 32, 64, 128 cells. Order 2.018.
+- Particle count at 64 cells, Δt = 0.05. Frequency at 4 and at 32 particles per cell differs by 3.6×10⁻⁶. Random loading, four seeds: rms ρ is 0.276 at 8 per cell and 0.149 at 32 per cell, ratio 1.86 against √4 = 2. The quiet start is 2×10⁻¹⁶.
+- Energy of the α = 0.01 oscillation, 64 cells, Δt = 0.05, T = 100. Initial U = 1.570×10⁻⁴. Largest relative |ΔU| is 2.229×10⁻³. The error at the end is 5.18×10⁻⁴. It is not an exact invariant.
+- Feedback, same oscillation. At t = 0.5 the mean separation from the frozen-field twin is 1.63×10⁻⁵. At t = π it is 0.0186. The self-consistent mode is −0.009981. The twin’s own charge mode is −0.0385. Feedback is what returns the wave.
+- Two-stream dispersion. At k v0 = √(3/8), γ = 0.3535533905932736 against ω_p/(2√2). The fast branch is 1.875 and the slow branch is −0.125. For k v0 = 2 the slow branch is positive and the growth is 0.
+- Two-stream run, 128 cells, 32 particles per cell, Δt = 0.02, eigenmode amplitude 10⁻⁴. Mode amplitude at t = 0 is 9.996×10⁻⁵. Growth fitted from t = 6 to 16 is 0.35668, 0.88% above ω_p/(2√2). Gauss residual stayed under 3×10⁻¹³. Neutrality under 10⁻¹⁶. Relative energy error at t = 28 is 5.01×10⁻⁴. The later amplitude, 0.160, is past the linear window and is not compared with a saturation law.
+
+Stability used here: ω_p Δt = 0.05, and the leapfrog limit is 2. A coarse grid lowers the cold frequency before it changes the sign of the error. The live frame still caps the clock at about 0.033 s, so the PIC step of 0.05 does not dump a stalled tab into one giant step.
+
+Not in this release: ion motion, a magnetic field, collisions, a relativistic push, and any coupling of this charge density into the vacuum wave.
+
 ## 1.4.0 — prescribed plane wave and a Boris charge layer
 
 The swarm, the tracer pair, and the string are unchanged. Charges are a fifth Laboratory layer. They sample a vacuum wave. They do not source it, and they do not push the other layers.

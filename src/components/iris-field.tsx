@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react"
 import { Download, Eraser, RotateCcw } from "lucide-react"
 import { FieldEngine } from "@/field/engine"
 import { entriesFor } from "@/field/register"
+import type { PicKind } from "@/field/pic"
 import {
   BACKGROUNDS,
   DEFAULT_SETTINGS,
@@ -39,6 +40,14 @@ const EMPTY: Readout = {
   chargeW: 0,
   chargeGap: 0,
   chargeAlign: 0,
+  pic: false,
+  picK: 0,
+  picW: 0,
+  picErr: 0,
+  picGauss: 0,
+  picNeut: 0,
+  picSep: 0,
+  picSeries: [],
 }
 const MODE_KEY = "iris-field-mode"
 const MODES = [
@@ -70,12 +79,14 @@ export function IrisField() {
   const [paused, setPaused] = useState(false)
   const [seed, setSeed] = useState(214)
   const [lambda, setLambda] = useState(3.3)
+  const [picCase, setPicCase] = useState<PicKind>("oscillation")
   const [layers, setLayers] = useState({
     swarm: true,
     ideal: true,
     relax: true,
     wave: false,
     charges: false,
+    pic: false,
   })
   const settingsRef = useRef(settings)
   const modeRef = useRef(mode)
@@ -98,6 +109,7 @@ export function IrisField() {
       relax: show && layersRef.current.relax,
       wave: show && layersRef.current.wave,
       charges: show && layersRef.current.charges,
+      pic: show && layersRef.current.pic,
     })
   }
 
@@ -315,7 +327,7 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave and the charges are separate clocks. Neither one pushes the swarm.
+                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave, the charges, and the electrostatic PIC each have their own clock. None of them pushes the swarm.
               </p>
               <div className="choice-row" role="group" aria-label="Comparison layers">
                 {(
@@ -325,6 +337,7 @@ export function IrisField() {
                     ["relax", "Relax"],
                     ["wave", "Wave"],
                     ["charges", "Charges"],
+                    ["pic", "PIC"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -350,6 +363,43 @@ export function IrisField() {
                   {readout.chargeW.toExponential(2)}, residual {readout.chargeGap.toExponential(2)}, alignment{" "}
                   {readout.chargeAlign.toFixed(2)}. Copper curve is Ey/E0. Ticks are velocity. The vertical scale is a view. The particles do not source the field.
                 </p>
+              ) : null}
+              {layers.pic ? (
+                <>
+                  <div className="choice-row" role="group" aria-label="Electrostatic PIC case">
+                    {(
+                      [
+                        ["equilibrium", "Equilibrium"],
+                        ["oscillation", "Oscillation"],
+                        ["twostream", "Two-stream"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="choice"
+                        aria-pressed={picCase === id}
+                        data-active={picCase === id}
+                        onClick={() => {
+                          setPicCase(id)
+                          simRef.current?.setPicCase(id)
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="footnote">
+                    1D electrostatic PIC. ωp = 1. Fixed ions, mobile electrons. CIC, periodic Poisson, leapfrog Δt = 0.05. Dots
+                    feel their own charge. Rings keep the initial field. Copper is E, teal is ρ. K {readout.picK.toExponential(2)},
+                    field {readout.picW.toExponential(2)}, |ΔU| {readout.picErr.toExponential(2)}, neutrality{" "}
+                    {readout.picNeut.toExponential(2)}, Gauss {readout.picGauss.toExponential(2)}, separation{" "}
+                    {readout.picSep.toExponential(2)}. The drawn oscillation amplitude is 0.05. The linear check uses 0.01. The
+                    drawn two-stream seed is 0.01. The growth-rate check uses 10⁻⁴. Vertical gain is a view. Not Maxwell and not
+                    the vacuum wave.
+                  </p>
+                  <Spark values={readout.picSeries} label="Electrostatic field energy" />
+                </>
               ) : null}
               <p className="footnote">
                 Clock backlog {readout.backlog.toFixed(4)}. That is time still waiting after a frame hit the step cap. It is not discarded.
@@ -590,14 +640,14 @@ export function IrisField() {
   )
 }
 
-function Spark({ values }: { values: number[] }) {
+function Spark({ values, label = "Mean separation over the pair clock" }: { values: number[]; label?: string }) {
   if (values.length < 2) return null
   const max = Math.max(...values, 1e-6)
   const points = values
     .map((value, index) => `${(index / (values.length - 1)) * 100},${26 - (value / max) * 24}`)
     .join(" ")
   return (
-    <svg className="spark" viewBox="0 0 100 28" role="img" aria-label="Mean separation over the pair clock">
+    <svg className="spark" viewBox="0 0 100 28" role="img" aria-label={label}>
       <polyline points={points} />
     </svg>
   )

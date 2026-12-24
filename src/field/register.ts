@@ -213,6 +213,45 @@ export const REGISTER: RegisterEntry[] = [
     source: "J. P. Boris, Proc. 4th Conf. Num. Sim. Plasmas (1970). Birdsall and Langdon, Plasma Physics via Computer Simulation, ch. 4.",
     notClaimed: "Not a new force. The rotation coefficients are the Boris t and s, not a free coupling.",
   },
+  {
+    id: "vlasov-poisson",
+    title: "Vlasov–Poisson electrons",
+    field: "shared",
+    klass: "ESTABLISHED",
+    equation: "∂f/∂t + v ∂f/∂x − E ∂f/∂v = 0. ∂E/∂x = n_i − n_e. ω_p² = n_0 e²/(ε0 m_e).",
+    units: "e = m_e = ε0 = n_0 = 1, so ω_p = 1. Electron q/m = −1. Time is ω_p⁻¹. Box length is 2π in the checks.",
+    assumptions: "One dimension, electrostatic, nonrelativistic, no collisions. Ions are a fixed uniform background n_i = 1.",
+    validity: "Periodic domain. A cold displacement of amplitude α oscillates at ω_p when kα ≪ 1 and the grid and time step resolve the mode.",
+    source: "Electrostatic Vlasov–Poisson model. Birdsall and Langdon, Plasma Physics via Computer Simulation (1991), ch. 2.",
+    notClaimed: "Not Maxwell’s equations. Not the vacuum electromagnetic wave. No ion motion, no radiation, no gravity.",
+  },
+  {
+    id: "es-pic",
+    title: "Electrostatic PIC",
+    field: "shared",
+    klass: "SIMULATED",
+    equation: "CIC deposit and gather. φ(K) = ρ(K)/K², K = 2 sin(k Δx/2)/Δx. Leapfrog, v at the half-step. ω_p Δt < 2.",
+    units: "Live grid 64, Δt = 0.05, at most 4 steps a frame. Macroparticle mass is L/N.",
+    assumptions:
+      "Periodic three-point Laplacian. Mean ρ is removed so Poisson has a solution. The drawn oscillation uses α = 0.05. The linear check uses 0.01. Momentum-conserving CIC does not make K+W exact.",
+    validity:
+      "Quiet cold equilibrium keeps E = 0. Continuum Poisson error is second order in Δx. Random loading noise falls about as 1/√N. Over T = 100 the relative energy error of the small oscillation stayed under 2.3×10⁻³.",
+    source: "Birdsall and Langdon (1991), ch. 2–4, the ES1 cycle. Part 2 for the spatial grid and the finite time step.",
+    notClaimed:
+      "Not a full electromagnetic PIC code. Rings are the same particles in the frozen initial field. Their separation is the missing feedback, not a second species. No imposed clumps.",
+  },
+  {
+    id: "two-stream",
+    title: "Cold two-stream",
+    field: "shared",
+    klass: "ESTABLISHED",
+    equation: "1 = (ω_p²/2) [1/(ω−k v0)² + 1/(ω+k v0)²]. γ_max = ω_p/(2√2) at k v0 = ω_p √(3/8).",
+    units: "ω_p = 1. The check uses k = 1 and v0 = √(3/8). Seed amplitude 10⁻⁴.",
+    assumptions: "Equal cold electron beams, fixed ions, linear regime. The initial shift is the growing eigenmode, not a drawn vortex.",
+    validity: "Unstable for |k v0| < ω_p. The measured mode-1 growth from t = 6 to 16 is compared with γ_max. Saturation is not given an analytical amplitude.",
+    source: "Cold-fluid dielectric for symmetric counter-streaming electrons. The branches are derived in the module and checked against γ_max.",
+    notClaimed: "Not a scripted instability. Not a warm-beam or relativistic dispersion. Not coupled to the vacuum wave or the swarm.",
+  },
 ]
 
 export function entriesFor(field: FieldId) {
