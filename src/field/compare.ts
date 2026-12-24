@@ -260,3 +260,147 @@ export function maxFluxDivergence(eps: number, probe: number, t = 0.4) {
   }
   return max
 }
+
+/** Fixed pair step. Binary-exact, so frame schedules that sum to the same multiple match bit for bit. */
+export const PAIR_DT = 1 / 128
+
+export type PairDiag = {
+  t: number
+  sepMean: number
+  sepMax: number
+  alignIdeal: number
+  alignRelax: number
+  slip: number
+}
+
+export function diagnose(
+  ideal: Phase[],
+  relax: Phase[],
+  field: FieldFn,
+  t: number,
+  box: number | null,
+): PairDiag {
+  let sum = 0
+  let max = 0
+  let alignI = 0
+  let alignR = 0
+  let slip = 0
+  const n = ideal.length || 1
+  for (let i = 0; i < ideal.length; i++) {
+    const dist =
+      box === null
+        ? Math.hypot(ideal[i].x - relax[i].x, ideal[i].y - relax[i].y)
+        : toroidal(ideal[i].x, ideal[i].y, relax[i].x, relax[i].y, box)
+    sum += dist
+    if (dist > max) max = dist
+    const ui = sample(field, ideal[i].x, ideal[i].y, t, box)
+    const ur = sample(field, relax[i].x, relax[i].y, t, box)
+    alignI += alignment(ideal[i].vx, ideal[i].vy, ui.x, ui.y)
+    alignR += alignment(relax[i].vx, relax[i].vy, ur.x, ur.y)
+    slip += Math.hypot(relax[i].vx - ur.x, relax[i].vy - ur.y)
+  }
+  return {
+    t,
+    sepMean: sum / n,
+    sepMax: max,
+    alignIdeal: alignI / n,
+    alignRelax: alignR / n,
+    slip: slip / n,
+  }
+}
+
+/** How many fixed steps a frame is allowed to complete. The rest stays in the accumulator. */
+export function takeSteps(accumulator: number, frameDt: number, dt: number, maxSteps: number) {
+  let acc = accumulator + frameDt
+  let steps = 0
+  const limit = Math.max(0, maxSteps)
+  while (steps < limit && acc + 1e-15 >= dt) {
+    acc -= dt
+    steps += 1
+  }
+  return { acc, steps }
+}
+
+export type PairClock = {
+  acc: number
+  time: number
+  ideal: Phase[]
+  relax: Phase[]
+}
+
+export function startClock(start: Phase[]): PairClock {
+  return { acc: 0, time: 0, ideal: clonePhases(start), relax: clonePhases(start) }
+}
+
+function applyPairStep(clock: PairClock, field: FieldFn, lambda: number, box: number | null, dt: number) {
+  const t = clock.time
+  for (let i = 0; i < clock.ideal.length; i++) {
+    clock.ideal[i] = stepIdeal(field, clock.ideal[i], t, dt, box)
+    clock.relax[i] = stepRelax(field, clock.relax[i], t, dt, lambda, box)
+  }
+  clock.time = t + dt
+}
+
+/** Render-time goes in. Completed steps use `dt` only. A zero frame, as in pause, does nothing. */
+export function pushClock(
+  clock: PairClock,
+  frameDt: number,
+  field: FieldFn,
+  lambda: number,
+  box: number | null,
+  dt = PAIR_DT,
+  maxSteps = 64,
+) {
+  if (!(frameDt > 0)) return 0
+  const taken = takeSteps(clock.acc, frameDt, dt, maxSteps)
+  clock.acc = taken.acc
+  for (let n = 0; n < taken.steps; n++) applyPairStep(clock, field, lambda, box, dt)
+  return taken.steps
+}
+
+/** One numerical step. Does not spend the accumulator. */
+export function stepClock(clock: PairClock, field: FieldFn, lambda: number, box: number | null, dt = PAIR_DT) {
+  applyPairStep(clock, field, lambda, box, dt)
+}
+
+export function runSeries(
+  field: FieldFn,
+  start: Phase[],
+  dt: number,
+  steps: number,
+  lambda: number,
+  box: number | null,
+  stride = 1,
+): PairDiag[] {
+  const clock = startClock(start)
+  const out: PairDiag[] = [diagnose(clock.ideal, clock.relax, field, 0, box)]
+  for (let n = 1; n <= steps; n++) {
+    applyPairStep(clock, field, lambda, box, dt)
+    if (n % stride === 0) out.push(diagnose(clock.ideal, clock.relax, field, clock.time, box))
+  }
+  return out
+}
+
+/** Spatially varying, divergence-free, open plane. Passive solution is hyperbolicExact. */
+export function hyperbolicField(x: number, y: number): Vec {
+  return { x: y, y: x }
+}
+
+export function hyperbolicExact(x0: number, y0: number, t: number): Vec {
+  const c = Math.cosh(t)
+  const s = Math.sinh(t)
+  return { x: x0 * c + y0 * s, y: x0 * s + y0 * c }
+}
+
+/** λ → ∞ limit of the relaxation split: forward Euler on the passive law. */
+export function stepEuler(field: FieldFn, state: Phase, t: number, dt: number, box: number | null): Phase {
+  const u = sample(field, state.x, state.y, t, box)
+  let x = state.x + u.x * dt
+  let y = state.y + u.y * dt
+  if (box !== null) {
+    x = wrap(x, box)
+    y = wrap(y, box)
+  }
+  return { x, y, vx: u.x, vy: u.y }
+}
+

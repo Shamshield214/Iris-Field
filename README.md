@@ -39,7 +39,7 @@ Scientific reference: Project Michael research package 1.4, Iris Scientific Atla
 
 ## Comparison
 
-Laboratory can show two extra populations on Flux and Shear. Rings are passive tracers, `dx/dt = u`. Dots use the baseline relaxation, `dv/dt = λ(u − v)`. They share a seed, a periodic box, and the clock. The pointer is not part of that pair. Lorentz and memory leave the pair off. Numbers from the fixed-step checks are in `CHANGELOG.md`. The live separation uses the frame step.
+The pair now steps at a fixed 1/128. Rendering only fills an accumulator, so the same seed finishes in the same place under different frame rates, up to four steps per frame. Separation is the short periodic distance. Slip is |v − u|. Raising λ pulls the dots toward the rings, and then toward the Euler limit of this split rather than toward Heun. The Wave layer is a separate string: interference of two traveling waves, plus a resonance check that is not drawn on the particles. It does not push them.
 
 ## Known limits
 

@@ -165,6 +165,18 @@ export const REGISTER: RegisterEntry[] = [
     source: "This is the baseline flux and shear update, without the pixel scale, cap, or pointer.",
     notClaimed: "λ is not a measured inertial time. Not Newtonian mass. Not coupled to the passive tracer.",
   },
+  {
+    id: "wave",
+    title: "Wave string",
+    field: "shared",
+    klass: "DERIVED",
+    equation: "∂²φ/∂t² = c² ∂²φ/∂x². φ = ½ cos(kx−ωt) + ½ cos(kx+ωt), ω = ck. Resonance amplitude A / sqrt((ω0²−ω²)² + (2ζω0ω)²).",
+    units: "Periodic interval [0, 2π). c = 1, k = 1. Oscillator ζ = 0.05, ω0 = 1, A = 1 in the check.",
+    assumptions: "The string is a separate state. Verlet on the grid. The resonance check is a driven oscillator, not the string.",
+    validity: "Shown only when the Wave layer is on. It does not change particle velocity.",
+    source: "Classical wave equation and the steady driven damped oscillator.",
+    notClaimed: "Not a particle force. Not Maxwell. Not coupled to flux, shear, Lorentz, or memory.",
+  },
 ]
 
 export function entriesFor(field: FieldId) {

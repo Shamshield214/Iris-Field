@@ -26,8 +26,13 @@ const EMPTY: Readout = {
   links: 0,
   n: DEFAULT_SETTINGS.count,
   sep: 0,
+  sepMax: 0,
   alignIdeal: 1,
   alignRelax: 1,
+  slip: 0,
+  series: [],
+  wave: false,
+  waveErr: 0,
   pair: false,
 }
 const MODE_KEY = "iris-field-mode"
@@ -59,7 +64,8 @@ export function IrisField() {
   const [mode, setMode] = useState<Mode>("explore")
   const [paused, setPaused] = useState(false)
   const [seed, setSeed] = useState(214)
-  const [layers, setLayers] = useState({ swarm: true, ideal: true, relax: true })
+  const [lambda, setLambda] = useState(3.3)
+  const [layers, setLayers] = useState({ swarm: true, ideal: true, relax: true, wave: false })
   const settingsRef = useRef(settings)
   const modeRef = useRef(mode)
   const layersRef = useRef(layers)
@@ -79,6 +85,7 @@ export function IrisField() {
       swarm: layersRef.current.swarm,
       ideal: show && layersRef.current.ideal,
       relax: show && layersRef.current.relax,
+      wave: show && layersRef.current.wave,
     })
   }
 
@@ -272,7 +279,14 @@ export function IrisField() {
                 aria-checked={settings.field === field.id}
                 data-active={settings.field === field.id}
                 className="choice"
-                onClick={() => patch({ field: field.id as FieldId })}
+                onClick={() => {
+                  if (field.id === "flux" || field.id === "shear") {
+                    const rate = field.id === "shear" ? 2.5 : 3.3
+                    setLambda(rate)
+                    simRef.current?.clearRelax()
+                  }
+                  patch({ field: field.id as FieldId })
+                }}
               >
                 {field.label}
               </button>
@@ -289,7 +303,7 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Rings are passive tracers, dx/dt = u. Dots are the baseline relaxation, dv/dt = λ(u − v), dx/dt = v. Same seed, same periodic box, same clock. The pointer does not enter this pair. λ is 3.3 on flux and 2.5 on shear.
+                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave along the bottom is a separate string. It does not push the particles.
               </p>
               <div className="choice-row" role="group" aria-label="Comparison layers">
                 {(
@@ -297,6 +311,7 @@ export function IrisField() {
                     ["swarm", "Swarm"],
                     ["ideal", "Ideal"],
                     ["relax", "Relax"],
+                    ["wave", "Wave"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -311,26 +326,51 @@ export function IrisField() {
                   </button>
                 ))}
               </div>
+              {layers.wave ? (
+                <p className="footnote">
+                  Wave L2 against cos(x) cos(t) is {readout.waveErr.toExponential(2)}. The string is not coupled to the particles.
+                </p>
+              ) : null}
               {readout.pair ? (
-                <dl className="iris-stats">
-                  <div>
-                    <dt>Sep</dt>
-                    <dd>{readout.sep.toFixed(3)}</dd>
-                  </div>
-                  <div>
-                    <dt>Ideal</dt>
-                    <dd>{readout.alignIdeal.toFixed(3)}</dd>
-                  </div>
-                  <div>
-                    <dt>Relax</dt>
-                    <dd>{readout.alignRelax.toFixed(3)}</dd>
-                  </div>
-                </dl>
+                <>
+                  <dl className="iris-stats">
+                    <div>
+                      <dt>Sep</dt>
+                      <dd>{readout.sep.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt>Max</dt>
+                      <dd>{readout.sepMax.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt>Align</dt>
+                      <dd>{readout.alignRelax.toFixed(3)}</dd>
+                    </div>
+                    <div>
+                      <dt>Slip</dt>
+                      <dd>{readout.slip.toFixed(3)}</dd>
+                    </div>
+                  </dl>
+                  <Spark values={readout.series} />
+                </>
               ) : (
                 <p className="footnote">
                   This pair needs a prescribed velocity. Lorentz and memory are force laws, so it stays off.
                 </p>
               )}
+              <Slider
+                label="Lambda"
+                min={0.5}
+                max={48}
+                step={0.1}
+                value={lambda}
+                display={lambda.toFixed(1)}
+                onChange={(next) => {
+                  setLambda(next)
+                  simRef.current?.setRelax(next)
+                  simRef.current?.setSeed(seed)
+                }}
+              />
               <Slider
                 label="Seed"
                 min={1}
@@ -524,6 +564,19 @@ export function IrisField() {
       </aside>
       </div>
     </main>
+  )
+}
+
+function Spark({ values }: { values: number[] }) {
+  if (values.length < 2) return null
+  const max = Math.max(...values, 1e-6)
+  const points = values
+    .map((value, index) => `${(index / (values.length - 1)) * 100},${26 - (value / max) * 24}`)
+    .join(" ")
+  return (
+    <svg className="spark" viewBox="0 0 100 28" role="img" aria-label="Mean separation over the pair clock">
+      <polyline points={points} />
+    </svg>
   )
 }
 

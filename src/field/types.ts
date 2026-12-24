@@ -80,8 +80,13 @@ export type Readout = {
   links: number
   n: number
   sep: number
+  sepMax: number
   alignIdeal: number
   alignRelax: number
+  slip: number
+  series: number[]
+  wave: boolean
+  waveErr: number
   pair: boolean
 }
 

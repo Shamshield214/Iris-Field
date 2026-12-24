@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.0 — fixed pair clock and a separate wave
+
+The swarm still follows the frame. The tracer pair does not.
+
+- Pair step is 1/128. A frame only fills an accumulator. At most 4 steps are taken per frame.
+- Pause adds no time. Single-step takes one step of 1/128 and does not spend the accumulator.
+- Separation is the minimum image on the periodic box.
+- Laboratory shows mean separation, maximum separation, relaxation alignment, slip |v−u|, and a separation trace.
+- λ can be changed. The swarm rate is unchanged.
+- Wave layer is a 1D periodic string. It does not enter the particle step.
+
+Checks, including the previous field tests: the new files passed with the old ones. Counts below are from `src/field/timing.test.ts` and `src/field/wave.test.ts`.
+
+- Schedules 8×(1/128), 4×(2/128) and 1×(8/128), seed 214, 6 flux points: ideal and relaxation states match.
+- A half-step stays in the accumulator. One manual step then leaves time at 1/128 and the accumulator untouched.
+- Minimum image across the flux period: 0.04, not the long arc.
+- Series at T = 0.5, seed 214, 8 points, Δt = 1/128: mean separation 0.286, max 0.680, ideal alignment 1, relaxation alignment 0.774, slip 0.648.
+- Hyperbolic flow u = (y, x), Heun against the closed form at T = 0.5. Errors 8.204×10⁻⁶, 2.042×10⁻⁶, 5.095×10⁻⁷, 1.273×10⁻⁷. Order 2.003.
+- Same flow, Δt = 0.001, T = 0.4. Gap from the passive tracer at λ = 1, 2, 4, 8, 16, 32: 0.0222, 0.0194, 0.0152, 0.0102, 0.00587, 0.00310. At λ = 400 the split sits 2.10×10⁻⁴ from forward Euler, which is the infinite-λ limit of this scheme.
+- Standing wave, two traveling waves. Identity holds to 10⁻¹². Verlet L2 at T ≈ 1: N = 32, 64, 128 gives 8.69×10⁻⁴, 2.26×10⁻⁴, 5.55×10⁻⁵. Order 1.94.
+- Driven oscillator, ζ = 0.05, ω0 = 1, after t = 140. Peak is at ω = 1. Amplitude 9.993 against the steady value 10.
+
+A frame longer than 4/128 is truncated, so a stalled tab is not the same integral as real time.
+
 ## 1.2.0 — passive tracer against relaxation
 
 The baseline swarm is unchanged. Laboratory can show a second pair on flux and shear only.

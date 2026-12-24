@@ -1,18 +1,21 @@
 import { lorentzPush, memoryStep } from "@/field/dynamics"
 import {
   FIELD_PERIOD,
+  PAIR_DT,
   RELAX_RATE,
-  alignment,
-  clonePhases,
+  diagnose,
   fluxField,
+  pushClock,
   seededPair,
   shearField,
-  stepIdeal,
-  stepRelax,
-  toroidal,
+  startClock,
+  stepClock,
+  takeSteps,
   type FieldFn,
+  type PairClock,
   type Phase,
 } from "@/field/compare"
+import { createStandingWave, stepWave, waveDt, waveError, type WaveState } from "@/field/wave"
 import { fluxFlow, lorentzField, shearFlow, type Sample } from "@/field/flows"
 import {
   backgroundMeta,
@@ -41,8 +44,13 @@ const EMPTY_READOUT: Readout = {
   links: 0,
   n: 0,
   sep: 0,
+  sepMax: 0,
   alignIdeal: 1,
   alignRelax: 1,
+  slip: 0,
+  series: [],
+  wave: false,
+  waveErr: 0,
   pair: false,
 }
 
@@ -99,14 +107,24 @@ export class FieldEngine {
   private pairField: FieldFn | null = null
   private pairBox = 1
   private pairLambda = 1
+  private pairLambdaCustom: number | null = null
+  private pairClock: PairClock | null = null
   private pairSeed = 214
   private pairCount = 36
   private showSwarm = true
   private showIdeal = false
   private showRelax = false
+  private showWave = false
   private pairSep = 0
+  private pairSepMax = 0
   private pairAlignI = 1
   private pairAlignR = 1
+  private pairSlip = 0
+  private pairSeries: number[] = []
+  private seriesNext = 0.0625
+  private wave: WaveState = createStandingWave()
+  private waveAcc = 0
+  private waveErr = 0
   private pairOn = false
   private speedSum = 0
   private circSum = 0
@@ -139,10 +157,20 @@ export class FieldEngine {
     if (next.field !== prevField) this.initPair()
   }
 
-  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean }) {
+  setLayers(layers: { swarm: boolean; ideal: boolean; relax: boolean; wave: boolean }) {
     this.showSwarm = layers.swarm
     this.showIdeal = layers.ideal
     this.showRelax = layers.relax
+    this.showWave = layers.wave
+  }
+
+  setRelax(lambda: number) {
+    this.pairLambdaCustom = lambda
+    this.pairLambda = lambda
+  }
+
+  clearRelax() {
+    this.pairLambdaCustom = null
   }
 
   setSeed(seed: number) {
@@ -225,6 +253,9 @@ export class FieldEngine {
     this.rings.length = 0
     for (const s of this.sparks) s.life = 0
     for (let i = 0; i < this.count; i++) this.spawn(i)
+    this.wave = createStandingWave()
+    this.waveAcc = 0
+    this.waveErr = 0
     this.initPair()
     this.paintClear(1)
   }
@@ -244,15 +275,30 @@ export class FieldEngine {
       this.last = now
       return this.readout
     }
+    const manual = this.once
     this.once = false
-    const dt = this.last === 0 ? 0.016 : Math.min(0.033, (now - this.last) / 1000)
+    const dt = manual
+      ? PAIR_DT
+      : this.last === 0
+        ? 0.016
+        : Math.min(0.033, (now - this.last) / 1000)
     this.last = now
-    const clock = this.params.reduced ? dt * 0.35 : dt
-    this.time += clock
-    this.decayPointer(dt)
-    this.decayEddies(dt)
-    this.integrate(dt)
-    this.advancePair(clock)
+    if (manual) {
+      this.time += PAIR_DT
+      this.decayPointer(PAIR_DT)
+      this.decayEddies(PAIR_DT)
+      this.integrate(PAIR_DT)
+      this.stepPairFixed()
+      this.accumulateWave(PAIR_DT)
+    } else {
+      const clock = this.params.reduced ? dt * 0.35 : dt
+      this.time += clock
+      this.decayPointer(dt)
+      this.decayEddies(dt)
+      this.integrate(dt)
+      this.accumulatePair(clock)
+      this.accumulateWave(clock)
+    }
     this.buildLinks()
     this.draw(dt)
     this.readout = {
@@ -262,8 +308,13 @@ export class FieldEngine {
       scalar: this.count ? this.scalarSum / this.count : 0,
       links: this.linkCount,
       sep: this.pairSep,
+      sepMax: this.pairSepMax,
       alignIdeal: this.pairAlignI,
       alignRelax: this.pairAlignR,
+      slip: this.pairSlip,
+      series: this.pairSeries,
+      wave: this.showWave,
+      waveErr: this.waveErr,
       pair: this.pairOn,
     }
     return this.readout
@@ -315,56 +366,85 @@ export class FieldEngine {
 
   private initPair() {
     const field = this.params.field
+    this.pairSeries = []
+    this.seriesNext = 0.0625
     if (field !== "flux" && field !== "shear") {
       this.pairOn = false
       this.pairField = null
+      this.pairClock = null
       this.pairIdeal = []
       this.pairRelax = []
       this.pairSep = 0
+      this.pairSepMax = 0
       this.pairAlignI = 1
       this.pairAlignR = 1
+      this.pairSlip = 0
       return
     }
     this.pairOn = true
     this.pairField = field === "flux" ? fluxField : shearField
     this.pairBox = FIELD_PERIOD[field]
-    this.pairLambda = RELAX_RATE[field]
-    const start = seededPair(this.pairCount, this.pairSeed, this.pairBox, this.pairField, this.time)
-    this.pairIdeal = start
-    this.pairRelax = clonePhases(start)
+    this.pairLambda = this.pairLambdaCustom ?? RELAX_RATE[field]
+    const start = seededPair(this.pairCount, this.pairSeed, this.pairBox, this.pairField, 0)
+    this.pairClock = startClock(start)
+    this.pairIdeal = this.pairClock.ideal
+    this.pairRelax = this.pairClock.relax
     this.pairSep = 0
+    this.pairSepMax = 0
     this.pairAlignI = 1
     this.pairAlignR = 1
+    this.pairSlip = 0
   }
 
-  private advancePair(dt: number) {
-    if (!this.pairField || !this.pairOn || dt <= 0) return
-    const t = this.time - dt
-    let sum = 0
-    let alignI = 0
-    let alignR = 0
-    const n = this.pairIdeal.length
-    for (let i = 0; i < n; i++) {
-      this.pairIdeal[i] = stepIdeal(this.pairField, this.pairIdeal[i], t, dt, this.pairBox)
-      this.pairRelax[i] = stepRelax(
-        this.pairField,
-        this.pairRelax[i],
-        t,
-        dt,
-        this.pairLambda,
-        this.pairBox,
-      )
-      const ideal = this.pairIdeal[i]
-      const relax = this.pairRelax[i]
-      sum += toroidal(ideal.x, ideal.y, relax.x, relax.y, this.pairBox)
-      const ui = this.pairField(ideal.x, ideal.y, this.time)
-      const ur = this.pairField(relax.x, relax.y, this.time)
-      alignI += alignment(ideal.vx, ideal.vy, ui.x, ui.y)
-      alignR += alignment(relax.vx, relax.vy, ur.x, ur.y)
+  private notePair() {
+    if (!this.pairClock || !this.pairField) return
+    const diag = diagnose(
+      this.pairClock.ideal,
+      this.pairClock.relax,
+      this.pairField,
+      this.pairClock.time,
+      this.pairBox,
+    )
+    this.pairSep = diag.sepMean
+    this.pairSepMax = diag.sepMax
+    this.pairAlignI = diag.alignIdeal
+    this.pairAlignR = diag.alignRelax
+    this.pairSlip = diag.slip
+    this.pairIdeal = this.pairClock.ideal
+    this.pairRelax = this.pairClock.relax
+    if (this.pairClock.time + 1e-12 >= this.seriesNext) {
+      this.pairSeries.push(diag.sepMean)
+      if (this.pairSeries.length > 64) this.pairSeries.shift()
+      this.seriesNext += 0.0625
     }
-    this.pairSep = n ? sum / n : 0
-    this.pairAlignI = n ? alignI / n : 1
-    this.pairAlignR = n ? alignR / n : 1
+  }
+
+  private accumulatePair(frameDt: number) {
+    if (!this.pairClock || !this.pairField || !this.pairOn) return
+    const steps = pushClock(
+      this.pairClock,
+      frameDt,
+      this.pairField,
+      this.pairLambda,
+      this.pairBox,
+      PAIR_DT,
+      4,
+    )
+    if (steps > 0) this.notePair()
+  }
+
+  private stepPairFixed() {
+    if (!this.pairClock || !this.pairField || !this.pairOn) return
+    stepClock(this.pairClock, this.pairField, this.pairLambda, this.pairBox, PAIR_DT)
+    this.notePair()
+  }
+
+  private accumulateWave(frameDt: number) {
+    const dt = waveDt(this.wave.phi.length)
+    const taken = takeSteps(this.waveAcc, frameDt, dt, 6)
+    this.waveAcc = taken.acc
+    for (let n = 0; n < taken.steps; n++) stepWave(this.wave, dt)
+    if (taken.steps > 0) this.waveErr = waveError(this.wave)
   }
 
   private sampleInto(px: number, py: number, field: FieldId) {
@@ -645,6 +725,7 @@ export class FieldEngine {
       this.drawParticles()
     }
     this.drawPair()
+    this.drawWave()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
@@ -674,6 +755,25 @@ export class FieldEngine {
         ctx.stroke()
       }
     }
+  }
+
+  private drawWave() {
+    if (!this.showWave) return
+    const ctx = this.ctx
+    const phi = this.wave.phi
+    const n = phi.length
+    const base = this.h * 0.9
+    const amp = this.short * 0.045
+    ctx.beginPath()
+    for (let i = 0; i < n; i++) {
+      const x = (i / n) * this.w
+      const y = base - phi[i] * amp
+      if (i === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.9)" : "rgba(86, 214, 190, 0.85)"
+    ctx.lineWidth = 1.5
+    ctx.stroke()
   }
 
   private fadeAlpha() {
