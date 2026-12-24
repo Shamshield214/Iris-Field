@@ -27,6 +27,14 @@ import {
   type PicState,
 } from "@/field/pic"
 import {
+  EM_DT,
+  createEmpic,
+  energyError as emEnergyError,
+  stepEmpic,
+  type EmKind,
+  type EmState,
+} from "@/field/em-pic"
+import {
   CHARGE_DT,
   CHARGE_E0,
   boris,
@@ -84,6 +92,14 @@ const EMPTY_READOUT: Readout = {
   picNeut: 0,
   picSep: 0,
   picSeries: [],
+  em: false,
+  emK: 0,
+  emW: 0,
+  emErr: 0,
+  emGauss: 0,
+  emCont: 0,
+  emS: 0,
+  emSeries: [],
 }
 
 export class FieldEngine {
@@ -175,6 +191,12 @@ export class FieldEngine {
   private picSep = 0
   private picSeries: number[] = []
   private picSeriesNext = 0.25
+  private showEm = false
+  private emCase: EmKind = "packet"
+  private em: EmState | null = null
+  private emAcc = 0
+  private emSeries: number[] = []
+  private emSeriesNext = 0.25
   private pairOn = false
   private speedSum = 0
   private circSum = 0
@@ -193,6 +215,7 @@ export class FieldEngine {
     this.initPair()
     this.initCharges()
     this.initPic()
+    this.initEm()
   }
 
   setParams(next: Runtime) {
@@ -216,6 +239,7 @@ export class FieldEngine {
     wave: boolean
     charges: boolean
     pic: boolean
+    em: boolean
   }) {
     this.showSwarm = layers.swarm
     this.showIdeal = layers.ideal
@@ -223,6 +247,7 @@ export class FieldEngine {
     this.showWave = layers.wave
     this.showCharges = layers.charges
     this.showPic = layers.pic
+    this.showEm = layers.em
   }
 
   setRelax(lambda: number) {
@@ -243,6 +268,12 @@ export class FieldEngine {
     if (kind !== "equilibrium" && kind !== "oscillation" && kind !== "twostream") return
     this.picCase = kind
     this.initPic()
+  }
+
+  setEmCase(kind: EmKind) {
+    if (kind !== "packet" && kind !== "plasma" && kind !== "cutoff") return
+    this.emCase = kind
+    this.initEm()
   }
 
   resize() {
@@ -326,6 +357,7 @@ export class FieldEngine {
     this.initPair()
     this.initCharges()
     this.initPic()
+    this.initEm()
     this.paintClear(1)
   }
 
@@ -361,6 +393,7 @@ export class FieldEngine {
       this.accumulateWave(PAIR_DT)
       this.accumulateCharges(PAIR_DT)
       this.accumulatePic(PAIR_DT)
+      this.accumulateEm(PAIR_DT)
     } else {
       const clock = this.params.reduced ? dt * 0.35 : dt
       this.time += clock
@@ -371,6 +404,7 @@ export class FieldEngine {
       this.accumulateWave(clock)
       this.accumulateCharges(clock)
       this.accumulatePic(clock)
+      this.accumulateEm(clock)
     }
     this.buildLinks()
     this.draw(dt)
@@ -402,6 +436,14 @@ export class FieldEngine {
       picNeut: this.pic?.neutrality ?? 0,
       picSep: this.picSep,
       picSeries: this.picSeries,
+      em: this.showEm,
+      emK: this.em?.kinetic ?? 0,
+      emW: this.em?.field ?? 0,
+      emErr: this.em ? emEnergyError(this.em) : 0,
+      emGauss: this.em?.gauss ?? 0,
+      emCont: this.em?.continuity ?? 0,
+      emS: this.em?.poynting ?? 0,
+      emSeries: this.emSeries,
     }
     return this.readout
   }
@@ -635,6 +677,36 @@ export class FieldEngine {
     if (taken.steps > 0) this.notePic()
   }
 
+  private initEm() {
+    const spec =
+      this.emCase === "plasma"
+        ? { ng: 64, ppc: 8, dt: EM_DT, amplitude: 0.02 }
+        : this.emCase === "cutoff"
+          ? { L: 4, dx: 0.05, dt: EM_DT, ppc: 4, amplitude: 0.01, omega: 0.5, prepared: true }
+          : { ng: 128, dt: EM_DT, amplitude: 0.25, sigma: Math.PI / 4 }
+    this.em = createEmpic(this.emCase, spec)
+    this.emAcc = 0
+    this.emSeries = [this.em.field]
+    this.emSeriesNext = 0.25
+  }
+
+  private noteEm() {
+    if (!this.em) return
+    if (this.em.time + 1e-12 >= this.emSeriesNext) {
+      this.emSeries.push(this.em.field)
+      if (this.emSeries.length > 64) this.emSeries.shift()
+      this.emSeriesNext += 0.25
+    }
+  }
+
+  private accumulateEm(frameDt: number) {
+    if (!this.showEm || !this.em) return
+    const taken = takeSteps(this.emAcc, frameDt, EM_DT, 4)
+    this.emAcc = taken.acc
+    for (let n = 0; n < taken.steps; n++) stepEmpic(this.em, EM_DT)
+    if (taken.steps > 0) this.noteEm()
+  }
+
   private backlogSeconds() {
     let waiting = 0
     if (this.pairClock && this.pairClock.acc + 1e-12 >= PAIR_DT) waiting = Math.max(waiting, this.pairClock.acc)
@@ -642,6 +714,7 @@ export class FieldEngine {
     if (this.waveAcc + 1e-12 >= waveStep) waiting = Math.max(waiting, this.waveAcc)
     if (this.chargeAcc + 1e-12 >= CHARGE_DT) waiting = Math.max(waiting, this.chargeAcc)
     if (this.picAcc + 1e-12 >= PIC_DT) waiting = Math.max(waiting, this.picAcc)
+    if (this.emAcc + 1e-12 >= EM_DT) waiting = Math.max(waiting, this.emAcc)
     return waiting
   }
 
@@ -926,6 +999,7 @@ export class FieldEngine {
     this.drawWave()
     this.drawCharges()
     this.drawPic()
+    this.drawEm()
     this.drawSparks(dt)
     this.drawRings(dt)
     this.drawPointer()
@@ -1056,6 +1130,46 @@ export class FieldEngine {
       const sy = mid - pic.v[p] * vGain
       ctx.beginPath()
       ctx.arc(sx, sy, 1.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  private drawEm() {
+    if (!this.showEm || !this.em) return
+    const ctx = this.ctx
+    const em = this.em
+    const mid = this.h * 0.22
+    const span = Math.max(em.nx - 1, 1)
+    const eGain = em.kind === "packet" ? this.short * 0.45 : em.kind === "cutoff" ? this.short * 6 : this.short * 3.2
+    const bGain = em.kind === "packet" ? this.short * 0.45 : this.short * 3.2
+    const vGain = em.kind === "cutoff" ? this.short * 8 : this.short * 5
+    ctx.beginPath()
+    for (let j = 0; j < em.nx; j++) {
+      const sx = (j / span) * this.w
+      const sy = mid - em.ey[j] * eGain
+      if (j === 0) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.strokeStyle = this.light ? "rgba(138, 69, 24, 0.9)" : "rgba(224, 163, 106, 0.9)"
+    ctx.lineWidth = 1.35
+    ctx.stroke()
+    ctx.beginPath()
+    for (let j = 0; j < em.nFace; j++) {
+      const sx = ((j + 0.5) / span) * this.w
+      const sy = mid - em.bz[j] * bGain
+      if (j === 0) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.strokeStyle = this.light ? "rgba(15, 110, 98, 0.75)" : "rgba(86, 214, 190, 0.75)"
+    ctx.lineWidth = 1.1
+    ctx.stroke()
+    ctx.fillStyle = this.light ? "rgba(42, 32, 24, 0.92)" : "rgba(235, 226, 212, 0.92)"
+    const stride = em.x.length > 400 ? 2 : 1
+    for (let p = 0; p < em.x.length; p += stride) {
+      const sx = (em.x[p] / em.L) * this.w
+      const sy = mid - em.vy[p] * vGain
+      ctx.beginPath()
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2)
       ctx.fill()
     }
   }

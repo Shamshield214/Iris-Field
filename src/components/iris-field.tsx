@@ -3,6 +3,7 @@ import { Download, Eraser, RotateCcw } from "lucide-react"
 import { FieldEngine } from "@/field/engine"
 import { entriesFor } from "@/field/register"
 import type { PicKind } from "@/field/pic"
+import type { EmKind } from "@/field/em-pic"
 import {
   BACKGROUNDS,
   DEFAULT_SETTINGS,
@@ -48,6 +49,14 @@ const EMPTY: Readout = {
   picNeut: 0,
   picSep: 0,
   picSeries: [],
+  em: false,
+  emK: 0,
+  emW: 0,
+  emErr: 0,
+  emGauss: 0,
+  emCont: 0,
+  emS: 0,
+  emSeries: [],
 }
 const MODE_KEY = "iris-field-mode"
 const MODES = [
@@ -80,6 +89,7 @@ export function IrisField() {
   const [seed, setSeed] = useState(214)
   const [lambda, setLambda] = useState(3.3)
   const [picCase, setPicCase] = useState<PicKind>("oscillation")
+  const [emCase, setEmCase] = useState<EmKind>("packet")
   const [layers, setLayers] = useState({
     swarm: true,
     ideal: true,
@@ -87,6 +97,7 @@ export function IrisField() {
     wave: false,
     charges: false,
     pic: false,
+    em: false,
   })
   const settingsRef = useRef(settings)
   const modeRef = useRef(mode)
@@ -110,6 +121,7 @@ export function IrisField() {
       wave: show && layersRef.current.wave,
       charges: show && layersRef.current.charges,
       pic: show && layersRef.current.pic,
+      em: show && layersRef.current.em,
     })
   }
 
@@ -327,7 +339,7 @@ export function IrisField() {
           {mode === "laboratory" ? (
             <>
               <p className="footnote">
-                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave, the charges, and the electrostatic PIC each have their own clock. None of them pushes the swarm.
+                Rings follow dx/dt = u. Dots follow dv/dt = λ(u − v). Separation is the minimum image on the field period. The pair steps at 1/128, not at the screen rate. The wave, the charges, the electrostatic PIC, and the electromagnetic PIC each have their own clock. None of them pushes the swarm.
               </p>
               <div className="choice-row" role="group" aria-label="Comparison layers">
                 {(
@@ -338,6 +350,7 @@ export function IrisField() {
                     ["wave", "Wave"],
                     ["charges", "Charges"],
                     ["pic", "PIC"],
+                    ["em", "EM"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -399,6 +412,43 @@ export function IrisField() {
                     the vacuum wave.
                   </p>
                   <Spark values={readout.picSeries} label="Electrostatic field energy" />
+                </>
+              ) : null}
+              {layers.em ? (
+                <>
+                  <div className="choice-row" role="group" aria-label="Electromagnetic PIC case">
+                    {(
+                      [
+                        ["packet", "Packet"],
+                        ["plasma", "Plasma"],
+                        ["cutoff", "Cutoff"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="choice"
+                        aria-pressed={emCase === id}
+                        data-active={emCase === id}
+                        onClick={() => {
+                          setEmCase(id)
+                          simRef.current?.setEmCase(id)
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="footnote">
+                    1D3V electromagnetic PIC. c = 1, ωp = 1. Yee grid, Boris push, charge-conserving current. Δt = 0.02, and c
+                    Δt/Δx stays under 1. Copper is Ey. Teal is Bz. Dots are vy. K {readout.emK.toExponential(2)}, field{" "}
+                    {readout.emW.toExponential(2)}, |ΔU| {readout.emErr.toExponential(2)}, Gauss {readout.emGauss.toExponential(2)},
+                    continuity {readout.emCont.toExponential(2)}, Poynting {readout.emS.toExponential(2)}. The packet is a vacuum
+                    wave. The plasma check uses amplitude 10⁻⁴; the drawing uses 0.02. Cutoff is the prepared ω = 0.5 wall
+                    profile. On that wall |ΔU| is not a closed residual: the boundary replaces Ey. Vertical gain is a view. Not the electrostatic PIC. One spatial dimension: no reconnection, no jet,
+                    no spiral.
+                  </p>
+                  <Spark values={readout.emSeries} label="Electromagnetic field energy" />
                 </>
               ) : null}
               <p className="footnote">

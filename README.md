@@ -9,7 +9,7 @@ Live deployment: [iris-field.vercel.app](https://iris-field.vercel.app/)
 ## Modes
 
 - **Explore.** The field, the active equation, and the pointer. Drag to stir.
-- **Laboratory.** Particle count, force, trails, color, links, pointer, background, pause, and single-step. Layers for the swarm, the ideal tracer, the relaxation twin, the string, the charge sample, and the electrostatic PIC. Readouts for the swarm are screen units. The charge readout is the normalized Boris state. The PIC readout is the normalized Vlasov–Poisson state.
+- **Laboratory.** Particle count, force, trails, color, links, pointer, background, pause, and single-step. Layers for the swarm, the ideal tracer, the relaxation twin, the string, the charge sample, the electrostatic PIC, and the electromagnetic PIC. Readouts for the swarm are screen units. The charge readout is the normalized Boris state. The PIC readout is the normalized Vlasov–Poisson state. The EM readout is the normalized 1D3V Maxwell state.
 - **Atlas.** Each visible feature is classed ESTABLISHED, DERIVED, SIMULATED, HYPOTHETICAL, or ARTISTIC, with the equation, units, assumptions, and what is not claimed.
 
 Only one of the four canvas fields runs at a time. The string and the charge sample have their own clocks. They are not coupled to that field or to each other.
@@ -35,6 +35,7 @@ Open the printed local URL. `npm test` includes the field checks. `npm run build
 | Vacuum plane wave | ESTABLISHED, prescribed | `src/field/plane-wave.test.ts` |
 | Boris charge push | SIMULATED, nonrelativistic | same |
 | Electrostatic PIC | SIMULATED, CIC and leapfrog | `src/field/pic.test.ts` |
+| Electromagnetic PIC | SIMULATED, Yee, Boris, Esirkepov | `src/field/em-pic.test.ts` |
 
 Measured on this baseline, 9×9 samples at t = 0, 1.7, 4.2: flux \|∇·v\| max 2.4×10⁻⁴ (the ψ stencil), shear \|∇·v\| max 1.2×10⁻¹¹, Lorentz \|∇×E\| max 6.4×10⁻¹².
 
@@ -56,6 +57,12 @@ Laboratory can show a periodic 1D electrostatic plasma: mobile electrons and a f
 
 Normalization is e = m = ε0 = n0 = 1, so the plasma frequency is 1. The cold equilibrium stays field-free. A small cold displacement oscillates at that frequency once the grid is fine; the grid error is second order, and the leapfrog shift is the separate time error. Random loading noise falls with particle number. Over a long run the relative energy error of the linear oscillation stays small and is not claimed to be zero. The two-stream check uses the cold equal-beam dispersion. Its fastest growth is ωp / (2√2).
 
+## Electromagnetic PIC
+
+Laboratory can show a separate 1D3V plasma. The electrons have three velocity components. The fields vary only with x. Normalization adds c = 1, so μ0 = 1 and the skin depth is 1. The grid is Yee’s. The push is Boris. The longitudinal current is charge-conserving. The electrostatic PIC module is not modified and is not called by this one.
+
+A periodic vacuum mode stays on the Yee phase. Against c k the phase error is second order in the spacing. The CFL bound c Δt/Δx = 1 is sharp: below it a Nyquist mode holds its amplitude, and above it the mode grows. A cold transverse wave approaches ω² = ω_p² + c² k² as the grid is refined. The remaining gap to the Yee-fluid root is the CIC shape, and it does not fall when only Δt is reduced. Below cutoff a driven wall settles to the evanescent profile; above cutoff the same wall launches a propagating wave. That wall replaces Ey, so its |ΔU| is not a closed energy account. Gauss’s law and charge continuity stay at roundoff. Magnetic rotation does no work. The periodic vacuum Poynting flux matches the field energy density.
+
 ## Known limits
 
-Screen units for the swarm, not SI. Two dimensions for the swarm; the PIC layer is one dimension. The comparison box is the period of the prescribed velocity, not the pixel screen. The charge layer uses c = 1 and stays at a0 = 0.02. Its vertical gain is a view, as is the PIC phase-space gain. No gravity. No plasma feedback in the vacuum wave. The PIC ions do not move, and the PIC field is electrostatic only. No relativistic push. The string, the plane wave, and the PIC layer are not coupled to each other or to the swarm. A frame that exceeds the step cap keeps the unused time as backlog and shows it. That time is not thrown away, and a sustained overrun is not caught up. Pause does not make the integration symplectic. Circulation on screen is not a line integral and not helicity. The momentum-conserving PIC scheme does not conserve energy exactly, and a coarse grid moves the cold frequency.
+Screen units for the swarm, not SI. Two dimensions for the swarm. The electrostatic and electromagnetic layers are each one spatial dimension. The comparison box is the period of the prescribed velocity, not the pixel screen. The charge layer uses c = 1 and stays at a0 = 0.02. Its vertical gain is a view, as are the PIC and EM gains. No gravity. No plasma feedback in the prescribed vacuum wave. The electromagnetic layer is the one that lets particles source E and B, and only along x. Ions do not move. No relativistic push. Bx is zero, so this grid has no magnetic monopole to measure and no reconnection, turbulence, jet, or spiral. The string, the plane wave, the electrostatic PIC, and the electromagnetic PIC are not coupled to each other or to the swarm. A frame that exceeds the step cap keeps the unused time as backlog and shows it. That time is not thrown away, and a sustained overrun is not caught up. Pause does not make the integration symplectic. Circulation on screen is not a line integral and not helicity. Neither PIC scheme makes K + field energy an exact invariant, and a coarse grid moves the cold frequency.

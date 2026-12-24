@@ -101,6 +101,14 @@ export type Readout = {
   picNeut: number
   picSep: number
   picSeries: number[]
+  em: boolean
+  emK: number
+  emW: number
+  emErr: number
+  emGauss: number
+  emCont: number
+  emS: number
+  emSeries: number[]
 }
 
 export const STORAGE_KEY = "iris-field-v1"

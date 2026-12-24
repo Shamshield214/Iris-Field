@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.0 — 1D3V electromagnetic particle-in-cell
+
+The swarm, the tracer pair, the string, the prescribed charges, and the electrostatic PIC are unchanged. The electromagnetic layer is a separate clock and a separate state.
+
+One spatial coordinate and three velocity components. Normalization is the electrostatic one plus c = 1, so ε0 = μ0 = n0 = ω_p = 1 and the electron q/m is −1. Bx is identically zero: in one dimension ∇·B = ∂Bx/∂x, and there is nothing here that can form a current sheet, a jet, or a spiral. The advance is Yee’s staggered grid, Boris for the particles, and Esirkepov’s charge-conserving deposit for Jx. The live step is 0.02, with at most 4 steps a frame. The CFL condition is c Δt/Δx ≤ 1. The plasma condition is ω_p Δt < 2.
+
+Executed `node --experimental-strip-types --test` on the seven field files: 54 passed, 0 failed. The new file is `src/field/em-pic.test.ts`. The previous 42 checks still pass.
+
+Measured:
+
+- Vacuum mode, 64 cells, Δt = 0.02, one Yee period. Phase error 4.62×10⁻¹⁴. Amplitude held at 0.02. Gauss residual 0.
+- Same wave against the continuum root ω = c k, CFL 0.4, T = 1. Phase error 5.091×10⁻³, 1.378×10⁻³, 3.312×10⁻⁴, 8.445×10⁻⁵ at 16, 32, 64, 128 cells. Order 2.057.
+- Nyquist mode. At c Δt/Δx = 0.5 the amplitude ratio after 80 steps is 1. At 1.2, after 40 steps, it has grown by 5.90×10²¹.
+- Right-going packet, σ = 0.55, Δt = 0.01, T = 1. Energy centroid moves 0.9995 against c T = 1.
+- Cold transverse plasma, k = 1, amplitude 10⁻⁴, 64 cells, 4 particles per cell. Measured ω at Δt = 0.04, 0.02, 0.01: 1.413532, 1.413391, 1.413356. The Yee-fluid roots are 1.414118, 1.413977, 1.413941. The gap to that root at Δt = 0.01 is 5.85×10⁻⁴ and does not fall with Δt. It is the CIC shape. Continuum gaps on grids 16, 32, 64, 128 at Δt = 0.01: 1.383×10⁻², 3.462×10⁻³, 8.576×10⁻⁴, 2.056×10⁻⁴. Order 2.013. Gauss residual under 4×10⁻¹⁶. Continuity under 5×10⁻¹⁴.
+- Particle number. Quiet frequencies at 4 and 16 particles per cell differ by 6.7×10⁻⁵. Random-load rms ρ falls by 1.990 when the count is multiplied by 4. √4 = 2.
+- Uniform beam, v0 = 0.05. Ex stays on v0 sin(ω t) to 1.2×10⁻¹⁴. Electric work matches the half-step kinetic energy to 8.3×10⁻¹⁶. Gauss under 2×10⁻¹⁵. Continuity under 4×10⁻¹⁴. The integer-time energy drifts by a relative 1.00×10⁻⁴ over T = 20. That account is not an exact invariant.
+- Longitudinal displacement, α = 0.01. Gauss 4.6×10⁻¹⁶, continuity 2.2×10⁻¹⁴, work gap 2.8×10⁻¹⁸. Field and kinetic peaks are both 1.57×10⁻⁴. Relative energy error at T = 12 is 1.59×10⁻⁴.
+- Prepared cutoff wall. Profile error, scaled by the drive, at Δx = 0.1, 0.05, 0.025: 5.11×10⁻⁴, 1.05×10⁻⁴, 2.36×10⁻⁵ for ω = 0.5. The ω = 2 profile at Δx = 0.025 has error 3.49×10⁻⁴.
+- Driven wall, rest at t = 0, L = 12, then the peak over the following period. At x = 1 and ω = 0.5 the peak is 8.75×10⁻⁴ against the steady value 8.41×10⁻⁴. At ω = 2 the peak at x = 2 is 2.09×10⁻³, the size of the drive, not the skin. The wall replaces Ey, so the displayed |ΔU| on that run is not a closed-system residual.
+- Periodic vacuum wave, amplitude 0.03. Domain-mean Poynting 4.497×10⁻⁴ against A²/2 = 4.500×10⁻⁴. Field energy density 4.500×10⁻⁴. Drift after T = 0.6 is 6×10⁻¹⁶.
+
+Not in this release: a second spatial dimension, ion motion, a guide field, a relativistic push, collisions, gravity, and any coupling into the electrostatic PIC or the prescribed wave.
+
 ## 1.5.0 — electrostatic particle-in-cell
 
 The swarm, the tracer pair, the string, and the vacuum-wave charges are unchanged. PIC is a separate Laboratory layer.

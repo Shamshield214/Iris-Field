@@ -199,7 +199,7 @@ export const REGISTER: RegisterEntry[] = [
     assumptions: "Prescribed. The particles sample it and do not change it. ∇·E = 0 and ∇·B = 0. Faraday and Ampere hold for this wave.",
     validity: "Vacuum, monochromatic, linear polarization, propagation along x.",
     source: "Vacuum plane-wave relations. Griffiths, Introduction to Electrodynamics, ch. 9.",
-    notClaimed: "Not self-consistent. No current, no charge density in Maxwell’s equations, no plasma feedback.",
+    notClaimed: "Not self-consistent. No current, no charge density in Maxwell’s equations, no plasma feedback. The electromagnetic PIC layer is a different module.",
   },
   {
     id: "boris",
@@ -238,7 +238,7 @@ export const REGISTER: RegisterEntry[] = [
       "Quiet cold equilibrium keeps E = 0. Continuum Poisson error is second order in Δx. Random loading noise falls about as 1/√N. Over T = 100 the relative energy error of the small oscillation stayed under 2.3×10⁻³.",
     source: "Birdsall and Langdon (1991), ch. 2–4, the ES1 cycle. Part 2 for the spatial grid and the finite time step.",
     notClaimed:
-      "Not a full electromagnetic PIC code. Rings are the same particles in the frozen initial field. Their separation is the missing feedback, not a second species. No imposed clumps.",
+      "Not the 1D3V electromagnetic PIC module. That module is separate and does not replace this electrostatic reference. Rings are the same particles in the frozen initial field. Their separation is the missing feedback, not a second species. No imposed clumps.",
   },
   {
     id: "two-stream",
@@ -250,7 +250,40 @@ export const REGISTER: RegisterEntry[] = [
     assumptions: "Equal cold electron beams, fixed ions, linear regime. The initial shift is the growing eigenmode, not a drawn vortex.",
     validity: "Unstable for |k v0| < ω_p. The measured mode-1 growth from t = 6 to 16 is compared with γ_max. Saturation is not given an analytical amplitude.",
     source: "Cold-fluid dielectric for symmetric counter-streaming electrons. The branches are derived in the module and checked against γ_max.",
-    notClaimed: "Not a scripted instability. Not a warm-beam or relativistic dispersion. Not coupled to the vacuum wave or the swarm.",
+    notClaimed: "Not a scripted instability. Not a warm-beam or relativistic dispersion. Not coupled to the vacuum wave, the electromagnetic PIC layer, or the swarm.",
+  },
+  {
+    id: "maxwell-1d3v",
+    title: "Maxwell–Lorentz, one dimension",
+    field: "shared",
+    klass: "ESTABLISHED",
+    equation:
+      "∂Ex/∂x = ρ, ∂Ex/∂t = −Jx. ∂Bz/∂t = −∂Ey/∂x, ∂Ey/∂t = −∂Bz/∂x − Jy. Same for Ez, By. m a = q(E + v × B).",
+    units: "e = m_e = ε0 = n0 = c = 1, so μ0 = 1 and ω_p = 1. Electron q/m = −1. Bx = 0. Skin depth = 1.",
+    assumptions:
+      "Nonrelativistic. Fixed ions. No collisions, no gravity, no radiation reaction. Fields vary only with x, so ∇·B = ∂Bx/∂x = 0 by construction.",
+    validity: "Cold transverse waves obey ω² = ω_p² + c² k². Below cutoff, ω < ω_p, the wall profile is evanescent.",
+    source:
+      "Maxwell’s equations and the Lorentz force. Cold-plasma dispersion and cutoff: Chen, Introduction to Plasma Physics, ch. 4. Griffiths, Introduction to Electrodynamics, ch. 9, for the vacuum wave.",
+    notClaimed:
+      "Not a two- or three-dimensional field. Not reconnection, turbulence, a jet, or a spiral. Those need more than one spatial dimension.",
+  },
+  {
+    id: "em-pic",
+    title: "Electromagnetic PIC",
+    field: "shared",
+    klass: "SIMULATED",
+    equation:
+      "Yee faces and nodes. Boris leapfrog. Esirkepov Jx from the cloud. CFL c Δt/Δx ≤ 1. ω_p Δt < 2. Ω² = ω_p² + κ², κ = sin(k Δx/2)/(Δx/2).",
+    units: "Live step 0.02, at most 4 steps a frame. Packet grid 128. Plasma grid 64, 8 particles per cell. Cutoff Δx = 0.05.",
+    assumptions:
+      "Periodic, except the cutoff wall: Ey is driven at one end and zero at the other. Mean Ex is removed when Gauss is integrated. The drawn plasma amplitude is 0.02. The linear check uses 10⁻⁴.",
+    validity:
+      "A vacuum mode stays on the Yee phase. Gauss and continuity stay at roundoff when particles move. The magnetic field does no work. A coarse grid and the CIC shape move the cold frequency before the time step does.",
+    source:
+      "Yee, IEEE Trans. Antennas Propag. 14, 302 (1966). Boris (1970). Esirkepov, Comput. Phys. Commun. 135, 144 (2001). Birdsall and Langdon (1991), ch. 4 and 15.",
+    notClaimed:
+      "Not the electrostatic PIC module and not the prescribed vacuum-wave charges. Not an exact energy invariant once the grid and the particle shape are present. Poynting is the discrete face-averaged flux, not a laboratory measurement.",
   },
 ]
 
